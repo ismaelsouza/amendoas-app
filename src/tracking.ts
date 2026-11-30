@@ -9,8 +9,9 @@ const sessaoSchema = v.object({
   token: v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{43}$/)),
   usuario: v.object({ id, nome: txt, perfil: v.literal('vendedor') }),
 });
+const aguardaConfirmacao = v.exactOptional(v.boolean());
 const paginaSchema = v.object({
-  pedidos: v.array(v.object({ numero: id, cliente: txt, fechadoEm: dataIso })),
+  pedidos: v.array(v.object({ numero: id, cliente: txt, fechadoEm: dataIso, aguardaConfirmacao })),
   proximoAntesDe: v.nullable(id),
 });
 const preco = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(999_999_999));
@@ -41,7 +42,7 @@ export const clientesDeCampoSchema = v.object({
   clientes: v.array(v.object({ id, nome: txt, cnpj: v.nullable(cnpjNormalizado) })),
 });
 const acompanhamentoSchema = v.object({
-  pedidoNumero: id,
+  pedidoNumero: id, aguardaConfirmacao,
   situacao: v.picklist(['aguardando_despacho', 'em_entrega', 'entrega_parcial', 'entregue', 'sem_aceite',
     'finalizado_entrega_parcial', 'cancelado']),
   itens: v.array(v.object({
