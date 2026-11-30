@@ -20,20 +20,22 @@ function campo(label: string, opcoes: {
 
 type Opcoes = {
   cnpj: string;
+  cnpjConsultado: boolean;
   escolha: { rotulo: HTMLLabelElement; alvo: HTMLSelectElement };
   sugerirNome(vendaId: string): string;
   cadastrar(dados: NovoClienteCampo, vendaId: string): Promise<string | void>;
 };
 
-export function formularioNovoCliente({ cnpj, escolha, sugerirNome, cadastrar }: Opcoes): HTMLFormElement {
+export function formularioNovoCliente({ cnpj, cnpjConsultado, escolha, sugerirNome, cadastrar }: Opcoes): HTMLFormElement {
   const form = document.createElement('form');
   form.setAttribute('aria-label', 'Novo supermercado');
   const campos = document.createElement('fieldset');
   const titulo = document.createElement('legend');
   titulo.textContent = 'Novo supermercado';
-  const documento = campo('CNPJ consultado', { maxLength: 18 });
+  const documento = campo(cnpjConsultado ? 'CNPJ consultado' : 'CNPJ', { maxLength: 18 });
+  documento.input.autocapitalize = 'characters';
   documento.input.value = cnpj;
-  documento.input.readOnly = true;
+  documento.input.readOnly = cnpjConsultado;
   const nome = campo('Nome do supermercado', { maxLength: 120, autocomplete: 'organization' });
   const telefone = campo('Telefone com DDD', { maxLength: 20, autocomplete: 'tel-national', type: 'tel' });
   const cep = campo('CEP', { maxLength: 9, autocomplete: 'postal-code', inputMode: 'numeric' });
@@ -83,7 +85,7 @@ export function formularioNovoCliente({ cnpj, escolha, sugerirNome, cadastrar }:
     if (salvar.disabled || !form.isConnected) return;
     const valorComplemento = complemento.input.value.trim();
     const dados = {
-      cnpj, nome: nome.input.value.trim(), telefone: telefone.input.value.trim(),
+      cnpj: documento.input.value.trim(), nome: nome.input.value.trim(), telefone: telefone.input.value.trim(),
       endereco: {
         cep: cep.input.value.trim(), logradouro: logradouro.input.value.trim(),
         numero: semNumero.checked ? null : numero.input.value.trim(),
@@ -98,7 +100,7 @@ export function formularioNovoCliente({ cnpj, escolha, sugerirNome, cadastrar }:
       aviso.textContent = 'Confira o endereço e informe um telefone fixo ou celular com DDD.';
       return;
     }
-    aviso.textContent = 'Cadastrando supermercado…';
+    aviso.textContent = 'Verificando o CNPJ e os dados do supermercado…';
     const vendaId = escolha.alvo.value;
     salvar.disabled = campos.disabled = true;
     try {
