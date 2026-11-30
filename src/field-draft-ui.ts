@@ -1,17 +1,25 @@
 import { armazenamentoNoAparelho, sincronizarAoRetomar } from './mobile.js';
 import { criarEnvioPedidos, PedidosOffline } from './order-sync.js';
-import type { DadosRascunho, RascunhoLocal } from './order-sync.js';
+import type { DadosRascunho, PedidoLocal, RascunhoLocal } from './order-sync.js';
 import { guardarCatalogoGeral, guardarClientes, guardarCotacao, lerCatalogoGeral, lerClientes, lerCotacao } from './browser-drafts.js';
 import type { ItemRascunho, Precos } from './sale-draft.js';
 import { compararPrecosDoRascunho, conferirRascunho } from './sale-draft.js';
 import type { CatalogoCliente, ClienteDeCampo, Vendedor, criarAcompanhamento } from './tracking.js';
 import { formularioNovoCliente } from './field-customer-ui.js';
 import { montarBuscaCliente } from './field-client-search-ui.js';
+import { botao, icone, texto } from './field-ui.js';
 
 type Simplificada = Pick<ReturnType<typeof criarAcompanhamento>,
   'consultarCliente' | 'consultarPrecosDoCliente' | 'listarClientes' | 'catalogoGeral' | 'cadastrarCliente'>;
 type CatalogoRascunho = Omit<CatalogoCliente, 'cliente'> & Pick<DadosRascunho, 'cliente'>;
 type ClienteVinculado = CatalogoCliente['cliente'];
+type InterfaceRascunhos = {
+  editor: HTMLElement; previaRascunhos: HTMLElement; previaPendentes: HTMLElement;
+  listaRascunhos: HTMLElement; listaPendentes: HTMLElement; enviadosLocais: HTMLElement;
+  totalRascunhos: HTMLElement; totalPendentes: HTMLElement;
+  sincronizar: HTMLButtonElement; tentar: HTMLButtonElement; statusFila: HTMLElement;
+  abrirEditor(): void; sairDoEditor(): void; aoEnviar(): void;
+};
 const avisoSemPrecos = 'Conecte-se e consulte os preços deste cliente antes de enviar.';
 
 function precosDo(catalogo: CatalogoRascunho): Precos {
@@ -23,9 +31,9 @@ function precosDo(catalogo: CatalogoRascunho): Precos {
 }
 
 export function iniciarRascunhos(
-  caixa: HTMLElement, api: Simplificada, usuario: Vendedor['usuario'], token: string | null, base: string,
+  telas: InterfaceRascunhos, api: Simplificada, usuario: Vendedor['usuario'], token: string | null, base: string,
   semSessao: () => void, aoConfirmar: () => void,
-): () => void {
+): { encerrar(): void; novoPedido(): void; cancelarNavegacao(): void } {
   const encerrar = new AbortController();
   const locais = new PedidosOffline({
     vendedorId: usuario.id, armazenamento: armazenamentoNoAparelho(localStorage, 'homologacao'),
@@ -39,50 +47,63 @@ export function iniciarRascunhos(
   let geral = lerCatalogoGeral(usuario.id);
   const moeda = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
   const datas = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Belem' });
+  const { editor: caixa, statusFila, tentar } = telas;
   const estado = document.createElement('p');
   estado.className = 'mensagem';
   estado.setAttribute('role', 'status');
   const area = document.createElement('div');
   area.className = 'editor-rascunho';
-  const novo = document.createElement('button');
-  novo.type = 'button';
-  novo.className = 'secundario';
-  novo.textContent = 'Novo rascunho sem cadastro';
-  novo.hidden = !geral?.apresentacoes.length;
-  const statusFila = document.createElement('p');
-  statusFila.className = 'mensagem';
-  statusFila.setAttribute('role', 'status');
-  const fila = document.createElement('div');
-  const tentar = document.createElement('button');
-  tentar.type = 'button';
-  tentar.textContent = 'Tentar sincronizar';
-  tentar.hidden = true;
-  const consulta = document.createElement('form');
-  consulta.className = 'consulta-cnpj';
-  const label = document.createElement('label');
-  label.textContent = 'CNPJ';
-  const cnpj = document.createElement('input');
-  cnpj.autocomplete = 'off';
-  cnpj.autocapitalize = 'characters';
-  cnpj.maxLength = 18;
-  cnpj.required = true;
-  label.append(cnpj);
-  const buscar = document.createElement('button');
-  buscar.textContent = 'Consultar CNPJ';
-  consulta.hidden = !token;
-  const titulo = document.createElement('h2');
-  titulo.id = 'titulo-rascunhos';
-  titulo.textContent = 'Rascunhos de venda';
-  const explicacao = document.createElement('p');
-  explicacao.textContent = token
-    ? 'Busque um cliente para abrir uma venda ou retome um pedido salvo neste aparelho.'
-    : `Pedidos de ${usuario.nome} neste aparelho. Entre com a mesma conta para sincronizar e consultar entregas.`;
-  const buscaClientes = montarBuscaCliente((cliente) => void selecionarCliente(cliente));
+  const novo = botao('Anotar nome e criar rascunho', 'secundario');
+  novo.disabled = !geral?.apresentacoes.length;
+  const titulo = texto('h1', 'Novo pedido · Escolher cliente');
+  titulo.tabIndex = -1;
+  const nomeProvisorio = document.createElement('input');
+  nomeProvisorio.id = 'nome-provisorio';
+  nomeProvisorio.maxLength = 120;
+  nomeProvisorio.placeholder = 'Ex.: Mercadinho da Serra';
+  const rotuloNome = texto('label', 'Nome provisório do supermercado');
+  rotuloNome.htmlFor = nomeProvisorio.id;
+  const caixaNovo = texto('div', '', 'cartao opcao-rascunho');
+  const avisoCatalogo = texto('p', '', 'mensagem');
+  if (novo.disabled) avisoCatalogo.textContent = 'Carregue o catálogo com internet para criar um rascunho.';
+  const tituloNovo = texto('div', '', 'linha-titulo');
+  tituloNovo.append(icone('loja'), texto('h2', 'Supermercado não listado?'));
+  caixaNovo.append(tituloNovo, texto('p', 'Anote o nome para montar o pedido sem internet. Vincule o cadastro quando puder conferir os preços.'),
+    rotuloNome, nomeProvisorio, novo, avisoCatalogo);
+  const buscaClientes = montarBuscaCliente(
+    (cliente) => void selecionarCliente(cliente),
+    token ? (termo, documento) => void iniciarCadastro(termo, documento, token) : null,
+    encerrar.signal,
+  );
   const clientesSalvos = lerClientes(usuario.id);
   if (clientesSalvos) buscaClientes.atualizar(clientesSalvos);
   buscaClientes.elemento.hidden = !token && !clientesSalvos;
-  consulta.append(label, buscar);
-  caixa.replaceChildren(titulo, explicacao, buscaClientes.elemento, consulta, novo, estado, area, statusFila, fila, tentar);
+  const escolhaCliente = texto('div', '', 'escolha-cliente tela-pilha');
+  escolhaCliente.append(texto('p', 'Passo 1 de 2', 'eyebrow'), titulo,
+    texto('p', 'Busque o supermercado para consultar as condições da venda.', 'texto-secundario'), buscaClientes.elemento, caixaNovo);
+  caixa.replaceChildren(escolhaCliente, estado, area);
+
+  function mostrarEscolha() {
+    escolhaCliente.hidden = false;
+    area.replaceChildren();
+    telas.abrirEditor();
+  }
+
+  function mostrarEdicao(...conteudo: HTMLElement[]) {
+    escolhaCliente.hidden = true;
+    area.replaceChildren(...conteudo);
+    telas.abrirEditor();
+  }
+
+  function novoPedido() {
+    if (buscaClientes.ocupada) return;
+    ++navegacao;
+    editandoId = '';
+    estado.textContent = '';
+    nomeProvisorio.value = '';
+    buscaClientes.limpar();
+    mostrarEscolha();
+  }
 
   function erroLocal() {
     if (ativo) estado.textContent = 'Não foi possível abrir ou salvar o rascunho no navegador.';
@@ -95,15 +116,16 @@ export function iniciarRascunhos(
       const atual = (await locais.listar()).find((item) => item.vendaId === vendaId);
       if (!atualizando() || atual?.estado !== 'rascunho') return;
       estado.textContent = '';
+      mostrarEdicao(texto('p', 'Abrindo rascunho…'));
       const cliente = atual.cliente;
       if (cliente.id === null) {
         if (geral) editar(atual.vendaId, { ...geral, cliente }, atual.itens);
+        else estado.textContent = 'O catálogo ainda não está salvo. Conecte-se e abra o rascunho novamente.';
         return;
       }
       let cotacao = lerCotacao(usuario.id, atual.vendaId, cliente.id);
       let bloqueado = false;
       if (token && navigator.onLine) {
-        area.replaceChildren();
         estado.textContent = 'Conferindo os preços do rascunho…';
         const r = await api.consultarPrecosDoCliente(token, cliente.id);
         if (!atualizando()) return;
@@ -118,52 +140,76 @@ export function iniciarRascunhos(
   }
 
   async function mostrarFila() {
-    const pedidos = await locais.listar();
+    const pedidos = (await locais.listar()).sort((a, b) => b.atualizadoEm.localeCompare(a.atualizadoEm));
     if (!ativo) return;
-    tentar.hidden = !token || !pedidos.some((p) => p.estado === 'aguardando_confirmacao');
-    fila.replaceChildren(...pedidos.sort((a, b) => b.atualizadoEm.localeCompare(a.atualizadoEm)).map((p) => {
-      const card = document.createElement('article');
-      const nome = document.createElement('h4');
-      if (p.estado === 'rascunho') {
-        card.className = 'pedido-local';
-        nome.textContent = p.cliente.nome || 'Cliente não informado';
-        const data = document.createElement('p');
-        data.textContent = `Rascunho · ${datas.format(new Date(p.atualizadoEm))}`;
-        const abrir = document.createElement('button');
-        abrir.type = 'button';
-        abrir.className = 'secundario';
-        abrir.textContent = 'Abrir rascunho';
-        abrir.addEventListener('click', () => void abrirRascunho(p.vendaId));
-        card.append(nome, data, abrir);
-        return card;
-      }
-      nome.textContent = p.clienteNome;
-      card.className = p.estado === 'aguardando_confirmacao' ? 'pedido-local aguardando' : 'pedido-local';
-      const situacao = document.createElement('p');
-      situacao.textContent = p.estado === 'confirmado' ? `Pedido nº ${p.numero}` : 'Aguardando confirmação';
-      const itens = document.createElement('ul');
-      const catalogo = lerCotacao(usuario.id, p.vendaId, p.envio.clienteId)?.atual ?? geral;
-      for (const item of p.envio.itens) {
-        const linha = document.createElement('li');
-        const produto = catalogo?.apresentacoes.find(({ id }) => item.apresentacaoId === id);
-        linha.textContent = `${produto?.apresentacao ?? `Apresentação ${item.apresentacaoId}`}: `
-          + `${item.quantidade.replace('.', ',')} × ${moeda.format(item.precoUnitarioCentavos / 100)}`;
-        itens.append(linha);
-      }
-      card.append(nome, situacao);
-      if (p.estado === 'confirmado') {
-        const origem = document.createElement('small');
-        origem.textContent = 'Itens do envio original. Consulte os dados vigentes no acompanhamento.';
-        card.append(origem);
-      }
-      card.append(itens);
+    const rascunhos = pedidos.filter((p) => p.estado === 'rascunho');
+    const pendentes = pedidos.filter((p) => p.estado === 'aguardando_confirmacao');
+    const enviados = pedidos.filter((p) => p.estado === 'confirmado');
+    tentar.hidden = !token || !navigator.onLine || !pendentes.length;
+    telas.listaPendentes.dataset.vazia = String(!pendentes.length);
+    telas.totalRascunhos.textContent = String(rascunhos.length);
+    telas.totalPendentes.textContent = String(pendentes.length);
+    mostrarCartoes(telas.previaRascunhos, rascunhos.slice(0, 2), 'Nenhum rascunho no aparelho.');
+    mostrarCartoes(telas.previaPendentes, pendentes.slice(0, 2), 'Nenhum pedido aguardando sincronização.');
+    mostrarCartoes(telas.listaRascunhos, rascunhos, 'Nenhum rascunho no aparelho.');
+    mostrarCartoes(telas.listaPendentes, pendentes, 'Nenhum pedido aguardando sincronização.');
+    mostrarCartoes(telas.enviadosLocais, enviados, 'Nenhum pedido enviado salvo no aparelho.');
+  }
+
+  function mostrarCartoes(destino: HTMLElement, pedidos: PedidoLocal[], vazio: string) {
+    const focado = document.activeElement?.closest<HTMLElement>('[data-venda]')?.dataset.venda;
+    const ids = new Set([...destino.querySelectorAll<HTMLDetailsElement>('details[open]')]
+      .map((detalhe) => detalhe.closest<HTMLElement>('[data-venda]')?.dataset.venda));
+    const cartoes = pedidos.map((pedido) => cartaoLocal(pedido, ids.has(pedido.vendaId)));
+    const recuperarFoco = destino.contains(document.activeElement);
+    destino.replaceChildren(...(cartoes.length ? cartoes : [texto('p', vazio, 'cartao texto-secundario')]));
+    if (recuperarFoco) cartoes.find((card) => card.dataset.venda === focado)?.querySelector<HTMLElement>('button, summary')?.focus();
+  }
+
+  function cartaoLocal(pedido: PedidoLocal, expandido: boolean) {
+    const card = texto('article', '', 'pedido-local');
+    card.dataset.venda = pedido.vendaId;
+    const data = texto('time', datas.format(new Date(pedido.atualizadoEm)));
+    data.dateTime = pedido.atualizadoEm;
+    if (pedido.estado === 'rascunho') {
+      const titulo = texto('div', '', 'linha-titulo');
+      titulo.append(texto('h3', pedido.cliente.nome || 'Cliente não informado'), data);
+      const abrir = botao('Abrir rascunho', 'secundario');
+      abrir.addEventListener('click', () => void abrirRascunho(pedido.vendaId));
+      const rodape = texto('div', '', 'linha-titulo');
+      const cotacao = pedido.cliente.id === null ? null : lerCotacao(usuario.id, pedido.vendaId, pedido.cliente.id);
+      const total = cotacao ? conferirRascunho(pedido.itens, precosDo(cotacao.atual)).totalCentavos : null;
+      rodape.append(texto('span', total === null ? 'Rascunho no aparelho' : moeda.format(total / 100),
+        total === null ? 'selo' : 'valor'), abrir);
+      card.append(titulo, rodape);
       return card;
-    }));
+    }
+    const pendente = pedido.estado === 'aguardando_confirmacao';
+    if (pendente) card.classList.add('aguardando');
+    const topo = texto('div', '', 'linha-titulo');
+    topo.append(texto('span', pedido.estado === 'confirmado' ? `Pedido nº ${pedido.numero}` : 'Aguardando sincronização',
+      pendente ? 'selo pendente' : 'eyebrow'), data);
+    const detalhes = document.createElement('details');
+    detalhes.open = expandido;
+    detalhes.append(texto('summary', 'Ver resumo do envio'));
+    const itens = document.createElement('ul');
+    const catalogo = lerCotacao(usuario.id, pedido.vendaId, pedido.envio.clienteId)?.atual ?? geral;
+    for (const item of pedido.envio.itens) {
+      const produto = catalogo?.apresentacoes.find(({ id }) => item.apresentacaoId === id);
+      itens.append(texto('li', `${produto?.apresentacao ?? `Apresentação ${item.apresentacaoId}`}: `
+        + `${item.quantidade.replace('.', ',')} × ${moeda.format(item.precoUnitarioCentavos / 100)}`));
+    }
+    if (!pendente) detalhes.append(texto('p', 'Itens do envio original. Consulte os dados vigentes com internet.'));
+    detalhes.append(itens);
+    card.append(topo, texto('h3', pedido.clienteNome));
+    if (!pendente) card.append(texto('p', 'Enviado. Consulte a situação com internet.', 'texto-secundario'));
+    card.append(detalhes);
+    return card;
   }
 
   async function sincronizar() {
     if (sincronizando || !ativo) return;
-    sincronizando = tentar.disabled = true;
+    sincronizando = tentar.disabled = telas.sincronizar.disabled = true;
     try {
       do {
         repetir = false;
@@ -175,13 +221,16 @@ export function iniciarRascunhos(
         const expirou = resultados.some((r) => r.estado === 'pendente' && r.motivo === 'http' && [401, 403].includes(r.status));
         if (expirou) { semSessao(); return; }
         const falhou = resultados.some((r) => r.estado === 'pendente');
-        if (falhou) statusFila.textContent = 'Sem resposta do administrativo ou pedido não confirmado. O envio continua salvo no aparelho.';
-        else if (numeros.length) statusFila.textContent = `Confirmação recuperada: pedido nº ${numeros.join(', ')}.`;
+        if (falhou) statusFila.textContent = 'A sincronização não terminou. O envio continua salvo no aparelho.';
+        else if (numeros.length) statusFila.textContent = `Enviado ao administrativo: pedido nº ${numeros.join(', ')}.`;
         await mostrarFila();
         if (numeros.length) aoConfirmar();
       } while (ativo && repetir);
     } catch { erroLocal(); }
-    finally { sincronizando = tentar.disabled = false; }
+    finally {
+      sincronizando = tentar.disabled = false;
+      telas.sincronizar.disabled = !token || !navigator.onLine;
+    }
   }
 
   function editar(
@@ -196,28 +245,61 @@ export function iniciarRascunhos(
     const precosAnteriores = anterior && precosDo(anterior);
     const conhecidos = new Set(catalogo.apresentacoes.map((a) => a.id));
     const outros = itensSalvos.filter((item) => !conhecidos.has(item.apresentacaoId));
-    const controles = new Map<number, { campo: HTMLInputElement; subtotal: HTMLElement; mudanca: HTMLElement }>();
+    const controles = new Map<number, {
+      campo: HTMLInputElement; subtotal: HTMLElement; mudanca: HTMLElement; remover: HTMLButtonElement; nome: string;
+    }>();
     const produtos = document.createElement('fieldset');
     produtos.className = 'itens-rascunho';
-    const titulo = document.createElement('legend');
-    titulo.textContent = vinculado ? `Rascunho de ${catalogo.cliente.nome}` : 'Rascunho sem cadastro';
-    produtos.append(titulo);
+    const legenda = texto('legend', 'Itens do pedido');
+    const selecionados = document.createElement('div');
+    const catalogoRestante = document.createElement('details');
+    catalogoRestante.className = 'catalogo-pedido';
+    const disponiveis = document.createElement('div');
+    catalogoRestante.append(texto('summary', itensSalvos.length ? 'Adicionar mais' : 'Apresentações disponíveis'), disponiveis);
+    catalogoRestante.open = !itensSalvos.length;
+    produtos.append(legenda, selecionados, catalogoRestante);
+
+    const resumoCliente = texto('div', '', 'resumo-cliente cartao');
+    const tituloCliente = texto('h1', vinculado ? catalogo.cliente.nome : 'Rascunho sem cadastro');
+    tituloCliente.tabIndex = -1;
+    const linhaCliente = texto('div', '', 'linha-titulo');
+    linhaCliente.append(tituloCliente, icone('loja', 'icone item-icone'));
+    const escolher = botao(vinculado ? 'Voltar para a busca' : 'Vincular cliente', 'texto-acao');
+    escolher.addEventListener('click', () => {
+      if (buscaClientes.ocupada || gravacoes) return;
+      if (vinculado) editandoId = '';
+      estado.textContent = '';
+      mostrarEscolha();
+    });
+    resumoCliente.append(texto('p', vinculado ? 'Cliente selecionado · Passo 2 de 2' : 'Venda sem vínculo · Passo 2 de 2', 'eyebrow'),
+      linhaCliente, escolher);
+
     const nomeCliente = document.createElement('input');
     if (!vinculado) {
-      const rotulo = document.createElement('label');
-      rotulo.textContent = 'Nome do supermercado';
+      const rotulo = texto('label', 'Nome do supermercado');
       nomeCliente.maxLength = 120;
       nomeCliente.value = catalogo.cliente.nome;
       rotulo.append(nomeCliente);
-      produtos.append(rotulo);
+      resumoCliente.insertBefore(rotulo, escolher);
     }
+    const regra = texto('div', '', 'aviso-operacional');
+    regra.append(texto('strong', 'Regras do pedido'),
+      texto('p', 'Estoque insuficiente não bloqueia a venda. Quantidades em kg aceitam até três casas decimais.'));
     const total = document.createElement('p');
     total.className = 'total-rascunho';
     const gravacao = document.createElement('p');
+    gravacao.className = 'gravacao';
     gravacao.setAttribute('role', 'status');
-    const enviar = document.createElement('button');
-    enviar.type = 'button';
-    enviar.textContent = 'Enviar pedido';
+    const enviar = botao('Enviar pedido');
+    const totalNaBarra = texto('span', '');
+    totalNaBarra.setAttribute('aria-hidden', 'true');
+    enviar.append(totalNaBarra);
+    const sair = botao('Salvar rascunho e sair', 'secundario');
+    sair.addEventListener('click', () => telas.sairDoEditor());
+    const finalizacao = texto('div', '', 'finalizar-pedido');
+    const resumoValores = texto('div', '', 'resumo-valores');
+    const linhasValores = document.createElement('ul');
+    resumoValores.append(linhasValores, total);
     const revisar = document.createElement('label');
     revisar.className = 'opcao';
     const revisado = document.createElement('input');
@@ -228,25 +310,73 @@ export function iniciarRascunhos(
     let fechando = false;
     let falhou = false;
     for (const a of catalogo.apresentacoes) {
-      const rotulo = document.createElement('label');
-      rotulo.textContent = `${a.apresentacao} (${a.unidade})`;
+      const card = texto('article', '', 'item-rascunho');
+      const cabecalho = texto('div', '', 'item-identificacao');
+      const identificacao = document.createElement('div');
+      const tipo = a.precoNegociadoCentavos === null ? 'Preço padrão' : 'Preço negociado';
+      identificacao.append(texto('h3', a.apresentacao), texto('small', a.unidade, 'selo'));
+      if (vinculado && !precosPendentes) identificacao.append(texto('small', tipo,
+        a.precoNegociadoCentavos === null ? 'selo' : 'selo confirmado'));
+      cabecalho.append(icone('caixa', 'icone item-icone'), identificacao);
+
       const quantidade = document.createElement('input');
+      quantidade.id = `quantidade-${a.id}`;
       quantidade.inputMode = a.unidade === 'kg' ? 'decimal' : 'numeric';
       quantidade.maxLength = 10;
       quantidade.placeholder = '0';
       quantidade.value = itensSalvos.find((item) => item.apresentacaoId === a.id)?.quantidade ?? '';
-      rotulo.append(quantidade);
-      const preco = document.createElement('small');
-      const tipo = a.precoNegociadoCentavos === null ? 'padrão' : 'negociado';
-      preco.textContent = `${moeda.format((a.precoNegociadoCentavos ?? a.precoPadraoCentavos) / 100)} por ${a.unidade} · preço ${tipo}`;
-      if (vinculado && !precosPendentes) rotulo.append(preco);
-      const subtotal = document.createElement('small');
-      const mudanca = document.createElement('small');
-      mudanca.className = 'mudanca-preco';
-      rotulo.append(subtotal, mudanca);
-      produtos.append(rotulo);
-      controles.set(a.id, { campo: quantidade, subtotal, mudanca });
+      const rotulo = texto('label', `${a.apresentacao} (${a.unidade})`, 'apenas-leitor');
+      rotulo.htmlFor = quantidade.id;
+      const medidor = texto('div', '', 'medidor');
+      const remover = botao('×', 'botao-icone remover-item');
+      remover.setAttribute('aria-label', `Remover ${a.apresentacao} do pedido`);
+      remover.addEventListener('click', () => {
+        quantidade.value = '';
+        quantidade.dispatchEvent(new Event('input', { bubbles: true }));
+        if (card.parentElement === selecionados) {
+          disponiveis.append(card);
+          catalogoRestante.hidden = false;
+          catalogoRestante.querySelector('summary')?.focus();
+        } else quantidade.focus();
+      });
+      cabecalho.append(remover);
+      const diminuir = botao('−');
+      const aumentar = botao('+');
+      diminuir.setAttribute('aria-label', `Diminuir quantidade de ${a.apresentacao}`);
+      aumentar.setAttribute('aria-label', `Aumentar quantidade de ${a.apresentacao}`);
+      const ajustar = (passo: number) => {
+        const valor = quantidade.value.replace(',', '.');
+        const formato = a.unidade === 'kg' ? /^\d{1,6}(\.\d{1,3})?$/ : /^\d{1,6}$/;
+        if (valor && !formato.test(valor)) { quantidade.focus(); return; }
+        const escala = a.unidade === 'kg' ? 1000 : 1;
+        const proximo = Math.round(Number(valor) * escala) + passo * escala;
+        if (proximo >= 1e6 * escala || (!valor && proximo <= 0)) return;
+        quantidade.value = proximo <= 0 ? '' : String(proximo / escala).replace('.', ',');
+        quantidade.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      diminuir.addEventListener('click', () => ajustar(-1));
+      aumentar.addEventListener('click', () => ajustar(1));
+      medidor.append(diminuir, rotulo, quantidade, aumentar);
+
+      const valores = texto('div', '', 'item-valores');
+      const preco = `${moeda.format((a.precoNegociadoCentavos ?? a.precoPadraoCentavos) / 100)} por ${a.unidade}`;
+      if (vinculado && !precosPendentes) valores.append(texto('small', preco));
+      const subtotal = document.createElement('output');
+      const mudanca = texto('small', '', 'mudanca-preco');
+      valores.append(subtotal);
+      card.append(cabecalho, mudanca, valores, medidor);
+      (quantidade.value ? selecionados : disponiveis).append(card);
+      controles.set(a.id, { campo: quantidade, subtotal, mudanca, remover, nome: a.apresentacao });
     }
+    catalogoRestante.hidden = !disponiveis.childElementCount;
+    catalogoRestante.addEventListener('toggle', () => {
+      if (catalogoRestante.open) return;
+      for (const item of disponiveis.querySelectorAll<HTMLElement>('.item-rascunho')) {
+        if (item.querySelector('input')?.value.trim()) selecionados.append(item);
+      }
+      catalogoRestante.hidden = !disponiveis.childElementCount;
+    });
+
     function conferir(): ItemRascunho[] {
       const itens = [...outros, ...catalogo.apresentacoes.flatMap(({ id, unidade }) => {
         const quantidade = controles.get(id)?.campo.value.trim();
@@ -254,8 +384,9 @@ export function iniciarRascunhos(
       })];
       const resultado = conferirRascunho(itens, precos);
       const alteracoes = precosAnteriores ? compararPrecosDoRascunho(itens, precosAnteriores, precos) : [];
-      for (const [id, { subtotal, mudanca }] of controles) {
+      for (const [id, { subtotal, mudanca, remover }] of controles) {
         const item = resultado.itens.find((linha) => linha.apresentacaoId === id);
+        remover.hidden = !item;
         subtotal.textContent = !item || !vinculado || precosPendentes ? '' : item.subtotalCentavos === null
           ? 'Confira a quantidade e o preço.' : `Subtotal: ${moeda.format(item.subtotalCentavos / 100)}`;
         const alteracao = alteracoes.find((linha) => linha.apresentacaoId === id);
@@ -269,16 +400,26 @@ export function iniciarRascunhos(
           mudanca.replaceChildren(linha('Antes', alteracao.anterior), linha('Agora', alteracao.atual));
         }
       }
+      linhasValores.replaceChildren(...resultado.itens.flatMap((item) => {
+        const controle = controles.get(item.apresentacaoId);
+        if (!controle || item.subtotalCentavos === null) return [];
+        const linha = document.createElement('li');
+        linha.append(texto('span', controle.nome), texto('strong', moeda.format(item.subtotalCentavos / 100)));
+        return [linha];
+      }));
       revisar.hidden = !alteracoes.length;
-      total.textContent = !vinculado ? 'Selecione o cliente para conferir os preços e enviar.'
+      total.textContent = !vinculado ? 'Vincule o cliente para conferir os preços e enviar.'
         : precosPendentes ? avisoSemPrecos
-        : resultado.totalCentavos === null ? 'Total ainda indisponível.' : `Total: ${moeda.format(resultado.totalCentavos / 100)}`;
+          : resultado.totalCentavos === null ? 'Total ainda indisponível.' : `Total: ${moeda.format(resultado.totalCentavos / 100)}`;
+      totalNaBarra.textContent = vinculado && resultado.totalCentavos !== null ? moeda.format(resultado.totalCentavos / 100) : '';
       enviar.disabled = !vinculado || bloqueado || resultado.totalCentavos === null || itens.length > 100
         || gravacoes > 0 || fechando || falhou || (alteracoes.length > 0 && !revisado.checked);
+      sair.disabled = gravacoes > 0 || fechando || falhou;
       return itens;
     }
     conferir();
-    produtos.addEventListener('input', async () => {
+    gravacao.textContent = 'Rascunho salvo no aparelho.';
+    async function gravar() {
       if (!ativo || fechando) return;
       gravacoes++;
       revisado.checked = false;
@@ -291,11 +432,13 @@ export function iniciarRascunhos(
         await mostrarFila();
       } catch { falhou = true; erroLocal(); }
       finally { gravacoes--; conferir(); }
-    });
+    }
+    produtos.addEventListener('input', () => void gravar());
+    nomeCliente.addEventListener('input', () => void gravar());
     revisado.addEventListener('change', conferir);
     enviar.addEventListener('click', async () => {
-      if (!ativo || enviar.disabled) return;
-      fechando = produtos.disabled = buscar.disabled = true;
+      if (!ativo || enviar.disabled || buscaClientes.ocupada) return;
+      fechando = produtos.disabled = buscaClientes.ocupada = true;
       conferir();
       try {
         await locais.prepararEnvio(identificador, precos);
@@ -303,18 +446,24 @@ export function iniciarRascunhos(
         if (editandoId === identificador) editandoId = '';
         area.replaceChildren();
         statusFila.textContent = 'Pedido salvo no aparelho para envio.';
+        telas.aoEnviar();
         await agendarSincronizacao();
       } catch { erroLocal(); }
-      finally { fechando = produtos.disabled = buscar.disabled = false; conferir(); }
+      finally { fechando = produtos.disabled = buscaClientes.ocupada = false; conferir(); }
     });
-    area.replaceChildren(produtos, total, revisar, gravacao, enviar);
+    finalizacao.append(resumoValores, revisar, gravacao, sair);
+    const editor = texto('div', '', 'tela-pilha');
+    const barraEnvio = texto('div', '', 'barra-envio');
+    barraEnvio.append(enviar);
+    editor.append(resumoCliente, regra, produtos, finalizacao, barraEnvio);
+    mostrarEdicao(editor);
     if (token && precosPendentes) {
       const consultar = document.createElement('button');
       consultar.type = 'button';
       consultar.className = 'secundario';
       consultar.textContent = 'Consultar preços';
       consultar.addEventListener('click', () => void abrirRascunho(identificador));
-      enviar.before(consultar);
+      sair.before(consultar);
     }
   }
 
@@ -360,21 +509,35 @@ export function iniciarRascunhos(
     vincular.textContent = 'Vincular cliente e editar';
     vincular.type = 'button';
     vincular.addEventListener('click', async () => {
+      if (buscaClientes.ocupada) return;
       const tentativa = ++navegacao;
-      vincular.disabled = buscar.disabled = true;
+      vincular.disabled = buscaClientes.ocupada = true;
       try { await vincularRascunho(cliente, catalogo, escolha.alvo.value, tentativa); }
       catch { erroLocal(); }
-      finally { vincular.disabled = buscar.disabled = false; }
+      finally { vincular.disabled = buscaClientes.ocupada = false; }
     });
-    area.replaceChildren(escolha.rotulo, vincular);
+    const cartao = texto('div', '', 'cartao');
+    const titulo = texto('h1', 'Vincular cliente ao rascunho');
+    titulo.tabIndex = -1;
+    cartao.append(titulo, texto('p', cliente.nome), escolha.rotulo, vincular);
+    mostrarEdicao(cartao);
+  }
+
+  async function abrirCadastroEncontrado(cliente: ClienteVinculado, catalogo: CatalogoCliente | null, alvo: string, tentativa: number) {
+    const rascunhos = await rascunhosCompativeis(cliente.id);
+    if (!ativo || tentativa !== navegacao) return;
+    estado.textContent = `Cadastro encontrado: ${cliente.nome}.`;
+    if (!rascunhos.length || rascunhos.some((p) => p.vendaId === alvo)) {
+      await vincularRascunho(cliente, catalogo, rascunhos.length ? alvo : '', tentativa);
+    } else oferecerVinculo(cliente, catalogo, rascunhos);
   }
 
   async function selecionarCliente(cliente: ClienteDeCampo) {
-    if (!ativo || buscar.disabled) return;
+    if (!ativo || buscaClientes.ocupada) return;
     const tentativa = ++navegacao;
     const alvo = editandoId;
     const conferindo = () => ativo && tentativa === navegacao;
-    buscar.disabled = true;
+    buscaClientes.ocupada = true;
     try {
       let catalogo: CatalogoCliente | null = null;
       if (token && navigator.onLine) {
@@ -384,101 +547,131 @@ export function iniciarRascunhos(
         if (r.success) catalogo = r.data;
         else if (r.error === 'sessao') { semSessao(); return; }
         else if (r.error !== 'rede') {
-          estado.textContent = 'Não foi possível confirmar este cadastro. Atualize a lista ou consulte o CNPJ completo.';
+          estado.textContent = 'Não foi possível confirmar este cadastro. Reabra o app com internet para atualizar a lista.';
           return;
         }
       }
-      const rascunhos = await rascunhosCompativeis(cliente.id);
-      if (!conferindo()) return;
       const cadastro = catalogo?.cliente ?? { id: cliente.id, nome: cliente.nome };
-      estado.textContent = `Cadastro encontrado: ${cadastro.nome}.`;
-      if (!rascunhos.length || rascunhos.some((p) => p.vendaId === alvo)) {
-        await vincularRascunho(cadastro, catalogo, rascunhos.length ? alvo : '', tentativa);
-      } else oferecerVinculo(cadastro, catalogo, rascunhos);
+      await abrirCadastroEncontrado(cadastro, catalogo, alvo, tentativa);
     } catch { erroLocal(); }
-    finally { buscar.disabled = false; }
+    finally { buscaClientes.ocupada = false; }
   }
 
-  function oferecerCadastro(documento: string, rascunhos: RascunhoLocal[], tentativa: number, tokenAtual: string) {
+  function oferecerCadastro(
+    sugestao: { cnpj: string; cnpjConsultado: boolean; nome: string },
+    rascunhos: RascunhoLocal[], alvo: string, tentativa: number, tokenAtual: string,
+  ) {
+    editandoId = '';
+    const conferindo = () => ativo && tentativa === navegacao;
+    async function usarCadastroExistente(catalogo: CatalogoCliente, vendaId: string) {
+      const compativeis = await rascunhosCompativeis(catalogo.cliente.id);
+      if (!conferindo()) return;
+      estado.textContent = `CNPJ já cadastrado: ${catalogo.cliente.nome}. Confira o vínculo com o rascunho.`;
+      void atualizarClientes();
+      oferecerVinculo(catalogo.cliente, catalogo, compativeis, vendaId);
+    }
     const formulario = formularioNovoCliente({
-      cnpj: documento, escolha: escolherRascunho(rascunhos),
-      sugerirNome: (id) => rascunhos.find((p) => p.vendaId === id)?.cliente.nome ?? '',
+      cnpj: sugestao.cnpj, cnpjConsultado: sugestao.cnpjConsultado, escolha: escolherRascunho(rascunhos, alvo),
+      sugerirNome: (id) => sugestao.nome || rascunhos.find((p) => p.vendaId === id)?.cliente.nome || '',
       async cadastrar(dados, vendaId) {
-        if (!ativo || tentativa !== navegacao || buscar.disabled) return;
-        buscar.disabled = true;
+        if (!conferindo() || buscaClientes.ocupada) return;
+        if (!navigator.onLine) return 'Conecte-se à internet para cadastrar o supermercado.';
+        buscaClientes.ocupada = true;
         try {
+          if (!sugestao.cnpjConsultado) {
+            const consulta = await api.consultarCliente(tokenAtual, dados.cnpj);
+            if (!conferindo()) return;
+            if (consulta.success) {
+              await usarCadastroExistente(consulta.data, vendaId);
+              return;
+            }
+            if (consulta.error === 'sessao') { semSessao(); return; }
+            if (consulta.error === 'invalido') return 'Confira o CNPJ informado.';
+            if (consulta.error !== 'nao_encontrado') return 'Não foi possível verificar o CNPJ. Tente novamente.';
+          }
           const r = await api.cadastrarCliente(tokenAtual, dados);
-          if (!ativo || tentativa !== navegacao) return;
+          if (!conferindo()) return;
           if (r.success) {
-            estado.textContent = 'Supermercado cadastrado. Confira as quantidades e os preços antes de enviar.';
+            buscaClientes.limpar();
+            estado.textContent = 'Supermercado cadastrado e enviado para conferência no administrativo. Confira as quantidades e os preços antes de enviar o pedido.';
             void atualizarClientes();
             try { await vincularRascunho(r.data.cliente, r.data, vendaId, tentativa); }
-            catch { return 'O cadastro foi salvo, mas o rascunho não pôde ser vinculado. Consulte o mesmo CNPJ para retomá-lo.'; }
+            catch { return 'O cadastro foi salvo, mas o rascunho não pôde ser vinculado. Busque o CNPJ para retomar.'; }
             return;
           }
           if (r.error === 'sessao') { semSessao(); return; }
           if (r.error === 'conflito') {
-            const existente = await api.consultarCliente(tokenAtual, documento);
-            if (!ativo || tentativa !== navegacao) return;
+            const existente = await api.consultarCliente(tokenAtual, dados.cnpj);
+            if (!conferindo()) return;
             if (!existente.success) {
               if (existente.error === 'sessao') semSessao();
-              else return 'O CNPJ já está cadastrado. Consulte o mesmo CNPJ para usar o cadastro existente.';
+              else return 'O CNPJ já está cadastrado. Busque o CNPJ para usar o cadastro existente.';
               return;
             }
-            const compativeis = await rascunhosCompativeis(existente.data.cliente.id);
-            if (!ativo || tentativa !== navegacao) return;
-            estado.textContent = `CNPJ já cadastrado: ${existente.data.cliente.nome}. Confira o vínculo com o rascunho.`;
-            oferecerVinculo(existente.data.cliente, existente.data, compativeis, vendaId);
+            await usarCadastroExistente(existente.data, vendaId);
             return;
           }
           return r.error === 'invalido' ? 'Confira o nome, o endereço e o telefone com DDD.'
-            : 'Não foi possível confirmar o cadastro. Tente de novo ou consulte o mesmo CNPJ.';
-        } catch { return 'Não foi possível concluir o vínculo. Consulte o mesmo CNPJ para continuar.'; }
-        finally { buscar.disabled = false; }
+            : 'Não foi possível confirmar o cadastro. Tente de novo ou busque o mesmo CNPJ.';
+        } catch { return 'Não foi possível concluir o vínculo. Busque o CNPJ para continuar.'; }
+        finally { buscaClientes.ocupada = false; }
       },
     });
-    area.replaceChildren(formulario);
+    formulario.className = 'cartao';
+    const titulo = texto('h1', 'Cadastrar supermercado');
+    titulo.tabIndex = -1;
+    const voltar = botao('Voltar para a busca', 'texto-acao');
+    voltar.addEventListener('click', () => {
+      if (buscaClientes.ocupada) return;
+      ++navegacao;
+      editandoId = alvo;
+      estado.textContent = '';
+      mostrarEscolha();
+    });
+    mostrarEdicao(titulo, formulario, voltar);
   }
 
-  consulta.addEventListener('submit', async (evento) => {
-    evento.preventDefault();
-    if (!token || buscar.disabled) return;
+  async function iniciarCadastro(termo: string, documento: string | null, tokenAtual: string) {
+    if (!ativo || !navigator.onLine || buscaClientes.ocupada) return;
     const tentativa = ++navegacao;
-    editandoId = '';
-    const documento = cnpj.value.trim();
-    buscar.disabled = true;
-    estado.textContent = 'Consultando cadastro…';
-    area.replaceChildren();
+    const alvo = editandoId;
+    buscaClientes.ocupada = true;
+    estado.textContent = '';
     try {
-      const r = await api.consultarCliente(token, documento);
-      if (!ativo || tentativa !== navegacao) return;
-      if (!r.success) {
-        if (r.error === 'sessao') { semSessao(); return; }
-        if (r.error === 'nao_encontrado') {
-          const rascunhos = await rascunhosCompativeis(null);
-          if (!ativo || tentativa !== navegacao) return;
-          estado.textContent = 'CNPJ não cadastrado no Essentials. Preencha os dados do supermercado.';
-          oferecerCadastro(documento, rascunhos, tentativa, token);
+      let cnpjConsultado = false;
+      const pareceCnpj = documento !== null || (/^[0-9A-Z./-]+$/i.test(termo) && /[\d./]/.test(termo));
+      if (documento !== null) {
+        estado.textContent = 'Consultando cadastro…';
+        const r = await api.consultarCliente(tokenAtual, documento);
+        if (!ativo || tentativa !== navegacao) return;
+        if (r.success) {
+          buscaClientes.limpar();
+          void atualizarClientes();
+          await abrirCadastroEncontrado(r.data.cliente, r.data, alvo, tentativa);
           return;
         }
-        estado.textContent = r.error === 'invalido' ? 'Confira o CNPJ.' : 'Não foi possível consultar o cliente.';
-        return;
+        if (r.error === 'sessao') { semSessao(); return; }
+        if (r.error !== 'nao_encontrado' && r.error !== 'invalido') {
+          estado.textContent = 'Não foi possível consultar o cliente.';
+          return;
+        }
+        cnpjConsultado = r.error === 'nao_encontrado';
+        estado.textContent = cnpjConsultado ? 'CNPJ não cadastrado no Essentials. Preencha os dados do supermercado.' : 'Confira o CNPJ informado.';
       }
-      const catalogo = r.data;
-      const rascunhos = await rascunhosCompativeis(catalogo.cliente.id);
+      const rascunhos = await rascunhosCompativeis(null);
       if (!ativo || tentativa !== navegacao) return;
-      estado.textContent = `Cadastro encontrado: ${catalogo.cliente.nome}.`;
-      oferecerVinculo(catalogo.cliente, catalogo, rascunhos);
+      const cnpj = documento ?? (pareceCnpj ? termo.slice(0, 18) : '');
+      oferecerCadastro({ cnpj, cnpjConsultado, nome: pareceCnpj ? '' : termo }, rascunhos, alvo, tentativa, tokenAtual);
     } catch { erroLocal(); }
-    finally { buscar.disabled = false; }
-  });
+    finally { buscaClientes.ocupada = false; }
+  }
   novo.addEventListener('click', async () => {
     const catalogo = geral;
-    if (!ativo || !catalogo || novo.disabled) return;
+    if (!ativo || !catalogo || novo.disabled || buscaClientes.ocupada) return;
     const tentativa = ++navegacao;
     novo.disabled = true;
     try {
-      const cliente = { id: null, nome: '' };
+      const cliente = { id: null, nome: nomeProvisorio.value.trim() };
       const rascunho = await locais.criarRascunho({ cliente, itens: [] });
       if (ativo && tentativa === navegacao) editar(rascunho.vendaId, { ...catalogo, cliente }, rascunho.itens);
       await mostrarFila();
@@ -494,7 +687,8 @@ export function iniciarRascunhos(
       if (!ativo || !r.success) return;
       guardarCatalogoGeral(usuario.id, r.data);
       geral = r.data;
-      novo.hidden = !geral.apresentacoes.length;
+      novo.disabled = !geral.apresentacoes.length;
+      avisoCatalogo.textContent = novo.disabled ? 'Ainda não há apresentações no catálogo.' : '';
     } catch { erroLocal(); }
     finally { atualizandoCatalogo = false; }
   }
@@ -517,14 +711,27 @@ export function iniciarRascunhos(
     await Promise.all([agendarSincronizacao(), atualizarCatalogo(), atualizarClientes()]);
   }
   const voltouAoApp = () => { if (document.visibilityState === 'visible') void retomar(); };
-  tentar.addEventListener('click', () => void sincronizar());
+  telas.sincronizar.addEventListener('click', () => void retomar(), { signal: encerrar.signal });
+  tentar.addEventListener('click', () => void sincronizar(), { signal: encerrar.signal });
   const parar = sincronizarAoRetomar(window, retomar);
   document.addEventListener('visibilitychange', voltouAoApp);
-  return () => {
-    ativo = false;
-    parar();
-    document.removeEventListener('visibilitychange', voltouAoApp);
-    encerrar.abort();
-    caixa.replaceChildren();
+  return {
+    novoPedido,
+    cancelarNavegacao() { ++navegacao; },
+    encerrar() {
+      ativo = false;
+      parar();
+      document.removeEventListener('visibilitychange', voltouAoApp);
+      encerrar.abort();
+      caixa.replaceChildren();
+      telas.previaRascunhos.replaceChildren();
+      telas.previaPendentes.replaceChildren();
+      telas.listaRascunhos.replaceChildren();
+      telas.listaPendentes.replaceChildren();
+      telas.enviadosLocais.replaceChildren();
+      telas.totalRascunhos.textContent = '0';
+      telas.totalPendentes.textContent = '0';
+      statusFila.textContent = '';
+    },
   };
 }

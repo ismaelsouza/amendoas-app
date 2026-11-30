@@ -2,9 +2,9 @@
 <html lang="pt-BR">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
-    <meta name="theme-color" content="#193c30">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; img-src 'self' data:; form-action 'none'; base-uri 'none'">
+    <meta name="theme-color" content="#134328">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <title>Casa das Amêndoas · Pedidos de campo</title>
     <link rel="manifest" href="manifest.webmanifest">
@@ -13,51 +13,139 @@
     <script src="acompanhamento.js" type="module"></script>
   </head>
   <body>
+    <svg class="simbolos" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="i-painel" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></symbol>
+      <symbol id="i-carrinho" viewBox="0 0 24 24"><path d="M2 4h3l3 11h11l3-7h-5m-7 0H6m8-5v8m-4-4h8"/><circle cx="9" cy="20" r="1"/><circle cx="19" cy="20" r="1"/></symbol>
+      <symbol id="i-rascunho" viewBox="0 0 24 24"><path d="M13 21H5V3h10l4 4v3m-5-7v5h5m-6 11 6-6 2 2-6 6h-2z"/></symbol>
+      <symbol id="i-remessa" viewBox="0 0 24 24"><path d="M3 5h12v12H3zM15 9h4l3 4v4h-3"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></symbol>
+      <symbol id="i-rede" viewBox="0 0 24 24"><path d="M6 18h12a4 4 0 0 0 0-8 6 6 0 0 0-11-2 5 5 0 0 0-1 10zM9 13l2 2 4-4"/></symbol>
+      <symbol id="i-relogio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+      <symbol id="i-confere" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+      <symbol id="i-seta" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+      <symbol id="i-voltar" viewBox="0 0 24 24"><path d="M20 12H5m6 6-6-6 6-6"/></symbol>
+      <symbol id="i-loja" viewBox="0 0 24 24"><path d="M4 10v10h16V10M3 10l2-6h14l2 6zm7-6-1 6m5-6 1 6M9 20v-6h6v6"/></symbol>
+      <symbol id="i-caixa" viewBox="0 0 24 24"><path d="M3 8l9-5 9 5v9l-9 5-9-5zm0 0 9 5 9-5m-9 5v9M7 6l9 5"/></symbol>
+      <symbol id="i-sincronizar" viewBox="0 0 24 24"><path d="M20 7a8 8 0 0 0-14-1L4 9m0-5v5h5m-5 8a8 8 0 0 0 14 1l2-3m0 5v-5h-5"/></symbol>
+      <symbol id="i-buscar" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></symbol>
+      <symbol id="i-olho" viewBox="0 0 24 24"><path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/></symbol>
+      <symbol id="i-seta-curta" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    </svg>
     <div id="aviso-ambiente" class="aviso-ambiente" role="note" hidden></div>
-    <header class="cabecalho-campo">
-      <div class="cabecalho-conteudo">
-        <svg class="amendoa" viewBox="0 0 80 80" aria-hidden="true" fill="none" stroke="currentColor"
-          stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M10 68C10 40 30 15 70 10C68 44 47 68 10 68Z"/>
-          <path d="M10 68C30 52 50 34 70 10M17 56C26 35 41 24 62 16M23 65C45 58 59 43 65 24M28 49C35 36 45 28 55 24M32 57C44 52 54 42 59 33"/>
-        </svg>
-        <p>Casa das Amêndoas</p>
-        <h1>Pedidos de campo</h1>
+    <header id="barra-app" class="barra-app" hidden>
+      <div class="barra-interior">
+        <button id="voltar-pedidos" type="button" class="botao-icone" aria-label="Voltar para Meus pedidos" hidden><svg class="icone"><use href="#i-voltar"/></svg></button>
+        <img class="simbolo-marca" src="__SIMBOLO__" alt="" width="42" height="42">
+        <div class="barra-marca">
+          <strong>Casa das Amêndoas</strong>
+          <span id="tela-atual">Painel</span>
+        </div>
+        <span id="selo-rede" class="selo-rede"></span>
       </div>
     </header>
     <main>
-      <p id="estado-conexao" class="aviso-rede" role="status"></p>
       <p id="aviso-offline" class="aviso-rede" role="status"></p>
       <p id="erro" role="alert"></p>
-      <button id="abrir-offline" class="secundario" type="button" hidden>Abrir pedidos no aparelho</button>
-      <button id="fechar-offline" class="secundario" type="button" hidden>Fechar pedidos no aparelho</button>
-      <section id="painel-rascunhos" hidden aria-labelledby="titulo-rascunhos"></section>
-      <section id="painel" hidden aria-labelledby="titulo-pedidos">
-        <div class="cabecalho-painel">
-          <div>
-            <h2 id="titulo-pedidos">Meus pedidos</h2>
-            <p id="vendedor"></p>
-          </div>
-          <div class="acoes">
-            <button id="atualizar" type="button" class="secundario">Atualizar pedidos</button>
-            <button id="sair" type="button" class="secundario">Sair</button>
-          </div>
+      <div id="acesso">
+        <header class="hero-acesso">
+          <img src="__LOGOTIPO__" alt="Casa das Amêndoas" width="320" height="156">
+          <span class="eyebrow">Força de vendas</span>
+          <h1>Pedidos de campo</h1>
+          <p>Vendas externas, reposição de gôndola e atacado</p>
+        </header>
+        <div class="cartao chamada-offline">
+          <svg class="icone"><use href="#i-rede"/></svg>
+          <div><strong>Trabalhe sem conexão</strong><p>Monte rascunhos e consulte pedidos salvos no aparelho. Os envios pendentes sincronizam com internet e sessão ativa.</p></div>
         </div>
-        <p id="status" role="status"></p>
-        <div id="lista-vendas"></div>
-        <button id="mais" type="button" hidden>Carregar pedidos anteriores</button>
-      </section>
-      <form id="entrar">
-        <h2>Entrar como vendedor</h2>
-        <p>Registre suas vendas e acompanhe as entregas.</p>
-        <label>Login <input id="login" autocomplete="username" autocapitalize="none" required maxlength="60"></label>
-        <label>Senha <input id="senha" type="password" autocomplete="current-password" required maxlength="128"></label>
-        <div class="preferencia-offline">
-          <label class="opcao"><input type="checkbox" id="permitir-offline" aria-describedby="ajuda-offline"> Permitir acesso offline neste aparelho</label>
-          <p id="ajuda-offline"><small>Ative só no seu aparelho. Quem tiver acesso a ele poderá abrir os pedidos salvos sem senha. Para enviar, é preciso entrar na conta.</small></p>
+        <form id="entrar" class="cartao">
+          <h2>Entrar como vendedor</h2>
+          <p>Registre suas vendas e acompanhe as entregas.</p>
+          <label for="login">Login</label>
+          <input id="login" autocomplete="username" autocapitalize="none" required maxlength="60" placeholder="Informe seu login">
+          <label for="senha">Senha</label>
+          <div class="campo-senha">
+            <input id="senha" type="password" autocomplete="current-password" required maxlength="128" placeholder="Digite sua senha">
+            <button id="mostrar-senha" class="botao-icone" type="button" aria-label="Mostrar senha" aria-pressed="false"><svg class="icone"><use href="#i-olho"/></svg></button>
+          </div>
+          <div class="preferencia-offline">
+            <label class="opcao"><input type="checkbox" id="permitir-offline" aria-describedby="ajuda-offline"> Permitir acesso offline neste aparelho</label>
+            <p id="ajuda-offline">Ative só no seu aparelho. Quem usar o aparelho poderá consultar os pedidos locais sem senha. Para enviar, entre na conta.</p>
+          </div>
+          <button id="botao-entrar" type="submit">Entrar</button>
+        </form>
+        <div id="retomada-offline" class="cartao chamada-offline" hidden>
+          <svg class="icone"><use href="#i-loja"/></svg>
+          <div><strong>Já trabalha neste aparelho?</strong><p>Retome rascunhos e consulte envios locais mesmo sem sinal.</p>
+          <button id="abrir-offline" class="secundario" type="button">Abrir pedidos no aparelho</button></div>
         </div>
-        <button id="botao-entrar" type="submit">Entrar</button>
-      </form>
+      </div>
+      <div id="app-campo" hidden>
+        <p id="estado-conexao" class="aviso-rede" role="status"></p>
+        <p id="estado-fila" class="aviso-rede" role="status"></p>
+        <section id="inicio" aria-labelledby="titulo-inicio" hidden>
+          <div class="linha-titulo">
+            <div><p class="eyebrow">Painel do representante</p><h1 id="titulo-inicio" tabindex="-1">Painel de vendas</h1></div>
+            <button id="sincronizar" class="secundario" type="button"><svg class="icone"><use href="#i-sincronizar"/></svg> Sincronizar</button>
+          </div>
+          <div class="cartao chamada-offline" id="resumo-conexao">
+            <svg class="icone"><use href="#i-rede"/></svg>
+            <div><strong id="resumo-rede"></strong><p>Rascunhos e envios ficam neste aparelho até a sincronização.</p></div>
+          </div>
+          <button class="chamada-novo" type="button" data-ir="novo"><svg class="icone"><use href="#i-carrinho"/></svg><span><strong>Novo pedido de venda</strong><small>Escolha o supermercado e monte a venda</small></span><svg class="icone seta"><use href="#i-seta"/></svg></button>
+          <div class="indicadores">
+            <button class="indicador" type="button" data-ir="rascunhos"><svg class="icone"><use href="#i-rascunho"/></svg><span>Rascunhos no aparelho</span><strong id="total-rascunhos">0</strong></button>
+            <button class="indicador" type="button" data-ir="pedidos" data-filtro="envios"><svg class="icone"><use href="#i-relogio"/></svg><span>Aguardando sincronização</span><strong id="total-pendentes">0</strong></button>
+            <button class="indicador" type="button" data-ir="pedidos" data-filtro="confirmados"><svg class="icone"><use href="#i-confere"/></svg><span>Pedidos confirmados na lista</span><strong id="total-confirmados">—</strong></button>
+            <button class="indicador" type="button" data-ir="pedidos" data-filtro="confirmados"><svg class="icone"><use href="#i-remessa"/></svg><span>Acompanhamento</span><strong>Entregas</strong></button>
+          </div>
+          <div class="linha-titulo"><h2>Rascunhos para retomar</h2><button class="texto-acao" type="button" data-ir="rascunhos">Ver todos</button></div>
+          <div id="previa-rascunhos" class="pilha"></div>
+          <div class="linha-titulo"><h2>Aguardando sincronização</h2><button class="texto-acao" type="button" data-ir="pedidos" data-filtro="envios">Ver fila</button></div>
+          <div id="previa-pendentes" class="pilha"></div>
+          <button id="fechar-offline" class="secundario" type="button" hidden>Fechar pedidos no aparelho</button>
+        </section>
+        <section id="painel-rascunhos" hidden></section>
+        <section id="rascunhos-salvos" aria-labelledby="titulo-rascunhos" hidden>
+          <h1 id="titulo-rascunhos" tabindex="-1">Rascunhos no aparelho</h1>
+          <p class="texto-secundario">Escolha uma venda para continuar de onde parou.</p>
+          <div id="lista-rascunhos" class="pilha"></div>
+        </section>
+        <section id="painel" aria-labelledby="titulo-pedidos" hidden>
+          <h1 id="titulo-pedidos" tabindex="-1">Meus pedidos</h1>
+          <div class="cartao cartao-vendedor">
+            <div class="linha-titulo"><p id="vendedor"></p><button id="sair" type="button" class="secundario">Sair</button></div>
+            <div class="linha-titulo perfil-acoes">
+              <span id="ultima-consulta"></span>
+              <button id="atualizar" type="button" class="texto-acao"><svg class="icone"><use href="#i-sincronizar"/></svg> Atualizar pedidos</button>
+            </div>
+          </div>
+          <div class="filtros-pedidos" role="group" aria-label="Filtrar pedidos">
+            <button type="button" data-filtro-pedidos="todos" aria-pressed="true">Todos</button>
+            <button type="button" data-filtro-pedidos="pendentes" aria-pressed="false">Aguardando confirmação</button>
+            <button type="button" data-filtro-pedidos="confirmados" aria-pressed="false">Confirmados</button>
+            <button type="button" data-filtro-pedidos="envios" aria-pressed="false">Aguardando sincronização</button>
+          </div>
+          <div id="pedidos-locais">
+            <div id="lista-pendentes" class="pilha"></div>
+            <button id="tentar-sincronizar" class="secundario" type="button" hidden>Tentar sincronizar</button>
+          </div>
+          <div id="enviados-locais" class="pilha" hidden></div>
+          <div id="pedidos-online">
+            <p id="status" role="status"></p>
+            <div id="lista-vendas" class="pilha"></div>
+            <p id="lista-filtrada-vazia" class="cartao texto-secundario" hidden>Nenhum pedido nesta situação na lista carregada.</p>
+            <button id="mais" class="secundario" type="button" hidden>Carregar pedidos anteriores</button>
+          </div>
+        </section>
+        <section id="detalhe-pedido" hidden aria-labelledby="titulo-detalhe"></section>
+      </div>
     </main>
+    <nav id="navegacao" class="navegacao" aria-label="Navegação do vendedor" hidden>
+      <div>
+        <button type="button" data-ir="inicio"><svg class="icone"><use href="#i-painel"/></svg><span>Painel</span></button>
+        <button type="button" data-ir="novo" class="nav-novo"><span><svg class="icone"><use href="#i-carrinho"/></svg></span><span>Novo pedido</span></button>
+        <button type="button" data-ir="rascunhos"><svg class="icone"><use href="#i-rascunho"/></svg><span>Rascunhos</span></button>
+        <button type="button" data-ir="pedidos"><svg class="icone"><use href="#i-remessa"/></svg><span>Pedidos</span></button>
+      </div>
+    </nav>
   </body>
 </html>

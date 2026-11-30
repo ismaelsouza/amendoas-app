@@ -35,9 +35,13 @@ fi
 work="$(mktemp -d)"
 trap 'rm -r -- "$work"' EXIT
 mkdir -p "$work/classes" "$work/dex" "$work/assets" "$(dirname "$output")"
+recursos=android/res
 if [[ "$variant" == homologacao ]]; then
   npm run build:apk:web
   cp dist/android-homologacao/{index.html,mobile.css,acompanhamento.js} "$work/assets/"
+  recursos="$work/res"
+  mkdir -p "$recursos/drawable-nodpi"
+  cp web/marca/icone-192.png "$recursos/drawable-nodpi/marca.png"
 else
   npm run build
   mkdir "$work/assets/js"
@@ -48,7 +52,7 @@ fi
 javac -encoding UTF-8 --release 8 -classpath "$platform" -d "$work/classes" "$source"
 mapfile -d '' classes < <(find "$work/classes" -name '*.class' -type f -print0)
 "$tools/d8" --min-api 26 --lib "$platform" --output "$work/dex" "${classes[@]}"
-"$tools/aapt" package -f -M "$manifest" -S android/res -A "$work/assets" -I "$platform" -F "$work/unsigned.apk"
+"$tools/aapt" package -f -M "$manifest" -S "$recursos" -A "$work/assets" -I "$platform" -F "$work/unsigned.apk"
 (cd "$work/dex" && "$tools/aapt" add "$work/unsigned.apk" classes.dex)
 "$tools/zipalign" -f 4 "$work/unsigned.apk" "$work/aligned.apk"
 "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$alias" \
