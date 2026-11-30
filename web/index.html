@@ -93,13 +93,13 @@
           <button class="chamada-novo" type="button" data-ir="novo"><svg class="icone"><use href="#i-carrinho"/></svg><span><strong>Novo pedido de venda</strong><small>Escolha o supermercado e monte a venda</small></span><svg class="icone seta"><use href="#i-seta"/></svg></button>
           <div class="indicadores">
             <button class="indicador" type="button" data-ir="rascunhos"><svg class="icone"><use href="#i-rascunho"/></svg><span>Rascunhos no aparelho</span><strong id="total-rascunhos">0</strong></button>
-            <button class="indicador" type="button" data-ir="pedidos" data-filtro="pendentes"><svg class="icone"><use href="#i-relogio"/></svg><span>Aguardando confirmação</span><strong id="total-pendentes">0</strong></button>
+            <button class="indicador" type="button" data-ir="pedidos" data-filtro="envios"><svg class="icone"><use href="#i-relogio"/></svg><span>Aguardando sincronização</span><strong id="total-pendentes">0</strong></button>
             <button class="indicador" type="button" data-ir="pedidos" data-filtro="confirmados"><svg class="icone"><use href="#i-confere"/></svg><span>Pedidos confirmados na lista</span><strong id="total-confirmados">—</strong></button>
             <button class="indicador" type="button" data-ir="pedidos" data-filtro="confirmados"><svg class="icone"><use href="#i-remessa"/></svg><span>Acompanhamento</span><strong>Entregas</strong></button>
           </div>
           <div class="linha-titulo"><h2>Rascunhos para retomar</h2><button class="texto-acao" type="button" data-ir="rascunhos">Ver todos</button></div>
           <div id="previa-rascunhos" class="pilha"></div>
-          <div class="linha-titulo"><h2>Aguardando confirmação</h2><button class="texto-acao" type="button" data-ir="pedidos" data-filtro="pendentes">Ver fila</button></div>
+          <div class="linha-titulo"><h2>Aguardando sincronização</h2><button class="texto-acao" type="button" data-ir="pedidos" data-filtro="envios">Ver fila</button></div>
           <div id="previa-pendentes" class="pilha"></div>
           <button id="fechar-offline" class="secundario" type="button" hidden>Fechar pedidos no aparelho</button>
         </section>
@@ -122,15 +122,17 @@
             <button type="button" data-filtro-pedidos="todos" aria-pressed="true">Todos</button>
             <button type="button" data-filtro-pedidos="pendentes" aria-pressed="false">Aguardando confirmação</button>
             <button type="button" data-filtro-pedidos="confirmados" aria-pressed="false">Confirmados</button>
+            <button type="button" data-filtro-pedidos="envios" aria-pressed="false">Aguardando sincronização</button>
           </div>
           <div id="pedidos-locais">
             <div id="lista-pendentes" class="pilha"></div>
             <button id="tentar-sincronizar" class="secundario" type="button" hidden>Tentar sincronizar</button>
           </div>
-          <div id="confirmados-locais" class="pilha" hidden></div>
-          <div id="pedidos-confirmados">
+          <div id="enviados-locais" class="pilha" hidden></div>
+          <div id="pedidos-online">
             <p id="status" role="status"></p>
             <div id="lista-vendas" class="pilha"></div>
+            <p id="lista-filtrada-vazia" class="cartao texto-secundario" hidden>Nenhum pedido nesta situação na lista carregada.</p>
             <button id="mais" class="secundario" type="button" hidden>Carregar pedidos anteriores</button>
           </div>
         </section>

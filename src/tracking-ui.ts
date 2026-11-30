@@ -41,6 +41,7 @@ const botoesNav = navegacao.querySelectorAll<HTMLButtonElement>('button[data-ir]
 const nome = porId('vendedor', HTMLElement);
 const tituloInicio = porId('titulo-inicio', HTMLElement);
 const lista = porId('lista-vendas', HTMLElement);
+const listaFiltradaVazia = porId('lista-filtrada-vazia', HTMLElement);
 const mais = porId('mais', HTMLButtonElement);
 const atualizar = porId('atualizar', HTMLButtonElement);
 const sair = porId('sair', HTMLButtonElement);
@@ -53,8 +54,8 @@ const resumoRede = porId('resumo-rede', HTMLElement);
 const estadoConexao = porId('estado-conexao', HTMLElement);
 const pedidosLocais = porId('pedidos-locais', HTMLElement);
 const estadoFila = porId('estado-fila', HTMLElement);
-const confirmadosLocais = porId('confirmados-locais', HTMLElement);
-const pedidosConfirmados = porId('pedidos-confirmados', HTMLElement);
+const enviadosLocais = porId('enviados-locais', HTMLElement);
+const pedidosOnline = porId('pedidos-online', HTMLElement);
 const filtros = document.querySelectorAll<HTMLButtonElement>('button[data-filtro-pedidos]');
 const base = location.origin + '/api-amendoas-adm';
 const api = criarAcompanhamento(base);
@@ -85,8 +86,8 @@ const erros = {
   conflito: 'O pedido mudou. Atualize a consulta.',
 };
 type Falha = keyof typeof erros;
-type Filtro = 'todos' | 'pendentes' | 'confirmados';
-type PedidoConfirmado = PaginaVendas['pedidos'][number];
+type Filtro = 'todos' | 'envios' | 'pendentes' | 'confirmados';
+type PedidoEnviado = PaginaVendas['pedidos'][number];
 let sessao: Vendedor | null = null;
 let cursor: number | null = null;
 let listagem = 0;
@@ -97,10 +98,17 @@ let origemDetalhe: HTMLElement | null = null;
 function aplicarFiltro(filtro = filtroAtual) {
   filtroAtual = filtro;
   const soLocais = !sessao || !navigator.onLine;
-  pedidosLocais.hidden = filtro === 'confirmados';
+  pedidosLocais.hidden = filtro !== 'todos' && filtro !== 'envios';
   pedidosLocais.dataset.filtro = filtro;
-  confirmadosLocais.hidden = !soLocais || filtro === 'pendentes';
-  pedidosConfirmados.hidden = soLocais || filtro === 'pendentes';
+  enviadosLocais.hidden = !soLocais || filtro !== 'todos';
+  pedidosOnline.hidden = soLocais || filtro === 'envios';
+  for (const cartao of lista.children) {
+    if (cartao instanceof HTMLElement) {
+      cartao.hidden = filtro !== 'todos' && cartao.dataset.filtro !== filtro;
+    }
+  }
+  listaFiltradaVazia.hidden = !ultimaConsulta.textContent || filtro === 'todos' || filtro === 'envios'
+    || lista.querySelector(':scope > :not([hidden])') !== null;
   for (const item of filtros) item.setAttribute('aria-pressed', String(item.dataset.filtroPedidos === filtro));
 }
 
@@ -164,7 +172,7 @@ function abrirAreaVendedor(usuario: Vendedor['usuario'], token: string | null) {
       previaPendentes: porId('previa-pendentes', HTMLElement),
       listaRascunhos: porId('lista-rascunhos', HTMLElement),
       listaPendentes: porId('lista-pendentes', HTMLElement),
-      confirmadosLocais,
+      enviadosLocais,
       totalRascunhos: porId('total-rascunhos', HTMLElement),
       totalPendentes: porId('total-pendentes', HTMLElement),
       sincronizar,
@@ -172,7 +180,7 @@ function abrirAreaVendedor(usuario: Vendedor['usuario'], token: string | null) {
       statusFila: estadoFila,
       abrirEditor: () => mostrarTela('novo'),
       sairDoEditor: () => mostrarTela('rascunhos'),
-      aoEnviar: () => { aplicarFiltro('pendentes'); mostrarTela('pedidos'); },
+      aoEnviar: () => { aplicarFiltro('todos'); mostrarTela('pedidos'); },
     }, api, usuario, token, base, () => falha('sessao'), () => void listar());
   } catch {
     erro.textContent = 'Rascunhos indisponíveis neste navegador.';
@@ -197,7 +205,12 @@ function qtd(valor: string, unidade: Acompanhamento['itens'][number]['unidade'])
 
 function renderEntregas(pedido: Acompanhamento): DocumentFragment {
   const resultado = document.createDocumentFragment();
-  resultado.append(texto('p', situacoes[pedido.situacao], `selo ${pedido.situacao}`));
+  if (pedido.aguardaConfirmacao && pedido.situacao === 'aguardando_despacho') {
+    resultado.append(texto('p', 'Aguardando confirmação', 'selo pendente'),
+      texto('p', 'O administrativo recebeu o pedido. O despacho pode ser feito após a confirmação.'));
+  } else {
+    resultado.append(texto('p', situacoes[pedido.situacao], `selo ${pedido.situacao}`));
+  }
   for (const item of pedido.itens) {
     const cartao = texto('section', '', 'cartao');
     const titulo = texto('div', '', 'linha-titulo');
@@ -250,7 +263,7 @@ function renderEntregas(pedido: Acompanhamento): DocumentFragment {
   return resultado;
 }
 
-function abrirDetalhe(pedido: PedidoConfirmado, origem: HTMLElement, abrirCorrecoes = false) {
+function abrirDetalhe(pedido: PedidoEnviado, origem: HTMLElement, abrirCorrecoes = false) {
   const atual = sessao;
   if (!atual) return;
   origemDetalhe = origem;
@@ -261,7 +274,7 @@ function abrirDetalhe(pedido: PedidoConfirmado, origem: HTMLElement, abrirCorrec
   topo.append(texto('p', `Pedido nº ${pedido.numero}`, 'eyebrow'), titulo, texto('p', hora.format(new Date(pedido.fechadoEm))));
   const detalhes = texto('div', '', 'tela-pilha');
   detalhes.setAttribute('aria-live', 'polite');
-  const atualizarEntregas = botao('Atualizar entregas', 'secundario');
+  const atualizarEntregas = botao('Atualizar situação', 'secundario');
   const correcoes = texto('section', '', 'cartao');
   correcoes.id = 'correcoes-detalhe';
   const controles = controlesDeCorrecao({
@@ -275,7 +288,7 @@ function abrirDetalhe(pedido: PedidoConfirmado, origem: HTMLElement, abrirCorrec
   async function carregarEntregas() {
     if (atualizarEntregas.disabled || !atual) return;
     atualizarEntregas.disabled = true;
-    detalhes.textContent = 'Consultando entregas…';
+    detalhes.textContent = 'Consultando situação…';
     const r = await api.entregas(atual.token, pedido.numero);
     if (atual !== sessao || !detalhes.isConnected) return;
     atualizarEntregas.disabled = false;
@@ -288,19 +301,24 @@ function abrirDetalhe(pedido: PedidoConfirmado, origem: HTMLElement, abrirCorrec
   if (abrirCorrecoes) controles.querySelector('button')?.click();
 }
 
-function vendaCard(pedido: PedidoConfirmado) {
+function vendaCard(pedido: PedidoEnviado) {
   const card = texto('article', '', 'pedido-confirmado');
+  const aguarda = pedido.aguardaConfirmacao;
+  if (aguarda !== undefined) card.dataset.filtro = aguarda ? 'pendentes' : 'confirmados';
   const topo = texto('div', '', 'linha-titulo');
   const data = texto('time', hora.format(new Date(pedido.fechadoEm)));
   data.dateTime = pedido.fechadoEm;
   topo.append(texto('span', `Pedido nº ${pedido.numero}`, 'eyebrow'), data);
   const acoes = texto('div', '', 'acoes-pedido');
-  const entregas = botao('Ver entregas');
+  const entregas = botao(aguarda ? 'Ver pedido' : 'Ver entregas');
   const correcoes = botao('Correções', 'secundario');
   entregas.addEventListener('click', () => abrirDetalhe(pedido, entregas));
   correcoes.addEventListener('click', () => abrirDetalhe(pedido, correcoes, true));
   acoes.append(entregas, correcoes);
-  card.append(topo, texto('h3', pedido.cliente), texto('span', 'Confirmado pelo administrativo', 'selo confirmado'), acoes);
+  const situacao = aguarda ? 'Aguardando confirmação'
+    : aguarda === false ? 'Confirmado pelo administrativo' : 'Enviado ao administrativo';
+  const estilo = aguarda ? 'selo pendente' : aguarda === false ? 'selo confirmado' : 'selo';
+  card.append(topo, texto('h3', pedido.cliente), texto('span', situacao, estilo), acoes);
   return card;
 }
 
@@ -322,9 +340,12 @@ async function listar(continuar = false) {
   cursor = r.data.proximoAntesDe;
   if (!continuar) lista.replaceChildren();
   lista.append(...r.data.pedidos.map(vendaCard));
-  totalConfirmados.textContent = String(lista.childElementCount);
+  totalConfirmados.textContent = String(lista.querySelectorAll('[data-filtro="confirmados"]').length);
   ultimaConsulta.textContent = `Atualizado em ${hora.format(new Date())}`;
-  if (!continuar && !r.data.pedidos.length) status.textContent = 'Nenhum pedido confirmado para este vendedor.';
+  aplicarFiltro();
+  if (!continuar && !r.data.pedidos.length && filtroAtual === 'todos') {
+    status.textContent = 'Nenhum pedido recebido pelo administrativo.';
+  }
   mais.hidden = cursor === null;
 }
 
@@ -376,8 +397,10 @@ for (const item of document.querySelectorAll<HTMLButtonElement>('button[data-ir]
         break;
       case 'pedidos':
         rascunhos?.cancelarNavegacao();
-        aplicarFiltro(item.dataset.filtro === 'pendentes' ? 'pendentes' : item.dataset.filtro === 'confirmados' ? 'confirmados' : 'todos');
+        const filtro = item.dataset.filtro;
+        aplicarFiltro(filtro === 'envios' || filtro === 'pendentes' || filtro === 'confirmados' ? filtro : 'todos');
         mostrarTela('pedidos');
+        if (filtro !== 'envios') void listar();
         break;
     }
   });
@@ -385,7 +408,7 @@ for (const item of document.querySelectorAll<HTMLButtonElement>('button[data-ir]
 for (const item of filtros) {
   item.addEventListener('click', () => {
     const valor = item.dataset.filtroPedidos;
-    if (valor === 'todos' || valor === 'pendentes' || valor === 'confirmados') aplicarFiltro(valor);
+    if (valor === 'todos' || valor === 'envios' || valor === 'pendentes' || valor === 'confirmados') aplicarFiltro(valor);
   });
 }
 mais.addEventListener('click', () => void listar(true));

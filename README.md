@@ -11,9 +11,9 @@ Com Node.js 24, execute `npm ci`, `npm run build` e `npm test`.
 [`PedidosOffline`](src/order-sync.ts) é independente da interface móvel. Mantém rascunhos separados por vendedor, com nome do cliente e data da alteração. Um rascunho sem cadastro vinculado pode ser retomado offline, mas só pode ser fechado após vincular o cliente e conferir quantidades e preços.
 
 - Durante a edição, use `criarRascunho` e `salvarRascunho`; `listar` recupera o estado após reabrir o app.
-- No toque em **Enviar pedido**, chame `prepararEnvio` com os preços que o vendedor conferiu. A operação grava o conteúdo fechado com um UUID estável antes de qualquer chamada de rede. O pedido fica em **Aguardando confirmação**, sem edição.
-- Chame `sincronizar` após preparar o envio e, com a sessão do mesmo vendedor, ao reabrir o app e recuperar a conexão. Use o ID e o token retornados pelo login do administrativo. `criarEnvioPedidos` monta a requisição para `POST /api/v1/pedidos/campo` e só aceita confirmação `200` ou `201` com o mesmo UUID e um número válido.
-- Se a confirmação se perder, o pedido continua consultável e o próximo envio usa o conteúdo já gravado, mesmo que o preço tenha mudado. Falhas HTTP são retornadas ao chamador sem regenerar o UUID nem alterar o pedido.
+- No toque em **Enviar pedido**, chame `prepararEnvio` com os preços que o vendedor conferiu. A operação grava o conteúdo fechado com um UUID estável antes de qualquer chamada de rede. Na PWA, o pedido fica em **Aguardando sincronização**, sem edição.
+- Chame `sincronizar` após preparar o envio e, com a sessão do mesmo vendedor, ao reabrir o app e recuperar a conexão. Use o ID e o token retornados pelo login do administrativo. `criarEnvioPedidos` monta a requisição para `POST /api/v1/pedidos/campo` e aceita o recibo `200` ou `201` com o mesmo UUID e um número válido.
+- Se o recibo se perder, o pedido continua consultável e o próximo envio usa o conteúdo já gravado, mesmo que o preço tenha mudado. Falhas HTTP são retornadas ao chamador sem regenerar o UUID nem alterar o pedido.
 
 Na PWA, o envio usa uma sessão do vendedor em memória, HTTPS e timeout. Sem sessão, o pedido fechado fica no aparelho até o mesmo vendedor entrar novamente.
 
@@ -46,11 +46,13 @@ Para testar em Android físico, instale o APK e entre com um vendedor de teste. 
 
 `npm run build:web` gera a PWA em `dist/acompanhamento-web/`. Ela usa a mesma origem para o app e a base de API `/api-amendoas-adm`. A PWA autentica o vendedor na API real e não grava a senha nem o token. O [fluxo de publicação](https://github.com/ismaelsouza/amendoas-adm/issues/11) está no repositório do ADM.
 
-- **APP #2:** salve e retome rascunhos, consulte pedidos aguardando confirmação e sincronize sem duplicar a venda. O app tenta novamente quando a rede volta ou quando o vendedor entra após reabrir.
+- **APP #2:** salve e retome rascunhos, consulte envios aguardando sincronização e envie sem duplicar a venda. O app tenta novamente quando a rede volta ou quando o vendedor entra após reabrir.
 - **APP #3:** busque um supermercado por nome ou CNPJ ao registrar o pedido na PWA ou no APK integrado. A lista mostra sugestões enquanto você digita. Se houver um rascunho compatível aberto, selecionar o cliente preserva as quantidades. A consulta pelo CNPJ completo continua disponível para verificar um cadastro novo.
 - **APP #4:** acompanhe seus pedidos e consulte o que saiu, chegou, foi recusado ou cancelado e o que ainda falta receber.
 
-Para ajustar a quantidade ou o preço de um item de um pedido confirmado, abra **Correções** no pedido, informe o motivo e envie a proposta com rede. Enquanto aguarda autorização, consulte os valores vigentes no mesmo painel. O administrativo aplica a mudança ao mesmo número só se gerente ou administrador aprovar antes da primeira saída. Se a venda já saiu parcialmente e o cliente quer mais unidades, registre o acréscimo num novo pedido.
+O pedido novo recebe um número e fica **Aguardando confirmação**. A PWA mostra **Confirmado pelo administrativo** depois que um administrador ou gerente confirmar no ADM. [ADM #40](https://github.com/ismaelsouza/amendoas-adm/issues/40)
+
+Para ajustar a quantidade ou o preço de um item de um pedido enviado, abra **Correções** no pedido, informe o motivo e envie a proposta com rede. Enquanto aguarda autorização, consulte os valores vigentes no mesmo painel. O administrativo aplica a mudança ao mesmo número só se gerente ou administrador aprovar antes da primeira saída. Se a venda já saiu parcialmente e o cliente quer mais unidades, registre o acréscimo num novo pedido.
 
 ### Cadastro de supermercado
 
@@ -63,7 +65,8 @@ Depois de cadastrar, confira o preço padrão e as quantidades antes de enviar a
 ### Roteiro no aparelho
 
 1. No iPhone, abra o endereço HTTPS no Safari, toque em **Compartilhar** e escolha **Adicionar à Tela de Início**. Abra o ícone com rede, entre como vendedor de teste e marque **Permitir acesso offline neste aparelho**. No Android, o mesmo endereço funciona pelo navegador; instalar o APK de demonstração é um teste separado.
-2. Consulte um cliente fictício cadastrado e monte a venda de 10 pacotes. Desligue a rede e toque em **Enviar pedido**. Ele deve aparecer como **Aguardando confirmação**. Mantenha apenas uma janela do app aberta.
-3. Feche e reabra a PWA ainda sem rede e toque em **Abrir pedidos no aparelho**. Confira os itens salvos. Volte à rede e entre com a mesma conta. Confira o número confirmado e uma única entrada na fila administrativa.
+2. Consulte um cliente fictício cadastrado e monte a venda de 10 pacotes. Desligue a rede e toque em **Enviar pedido**. Ele deve aparecer como **Aguardando sincronização**. Mantenha apenas uma janela do app aberta.
+3. Feche e reabra a PWA ainda sem rede e toque em **Abrir pedidos no aparelho**. Confira os itens salvos. Volte à rede e entre com a mesma conta. Confira um único número para o pedido e a situação **Aguardando confirmação** nos dois canais.
+4. No ADM, como administrador ou gerente, abra o pedido e toque em **Confirmar pedido**. Na PWA, toque em **Atualizar pedidos** e confira o mesmo número com **Confirmado pelo administrativo**.
 
 A abertura offline depende de um primeiro acesso com rede na instalação usada no teste. Ative a opção apenas num aparelho pessoal: ela permite consultar dados locais sem senha, mas não autoriza chamadas à API. **Sair** desativa a abertura offline. Limpar os dados desse site no navegador pode apagar rascunhos e envios não confirmados.

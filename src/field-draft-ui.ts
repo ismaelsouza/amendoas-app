@@ -15,7 +15,7 @@ type CatalogoRascunho = Omit<CatalogoCliente, 'cliente'> & Pick<DadosRascunho, '
 type ClienteVinculado = CatalogoCliente['cliente'];
 type InterfaceRascunhos = {
   editor: HTMLElement; previaRascunhos: HTMLElement; previaPendentes: HTMLElement;
-  listaRascunhos: HTMLElement; listaPendentes: HTMLElement; confirmadosLocais: HTMLElement;
+  listaRascunhos: HTMLElement; listaPendentes: HTMLElement; enviadosLocais: HTMLElement;
   totalRascunhos: HTMLElement; totalPendentes: HTMLElement;
   sincronizar: HTMLButtonElement; tentar: HTMLButtonElement; statusFila: HTMLElement;
   abrirEditor(): void; sairDoEditor(): void; aoEnviar(): void;
@@ -144,16 +144,16 @@ export function iniciarRascunhos(
     if (!ativo) return;
     const rascunhos = pedidos.filter((p) => p.estado === 'rascunho');
     const pendentes = pedidos.filter((p) => p.estado === 'aguardando_confirmacao');
-    const confirmados = pedidos.filter((p) => p.estado === 'confirmado');
+    const enviados = pedidos.filter((p) => p.estado === 'confirmado');
     tentar.hidden = !token || !navigator.onLine || !pendentes.length;
     telas.listaPendentes.dataset.vazia = String(!pendentes.length);
     telas.totalRascunhos.textContent = String(rascunhos.length);
     telas.totalPendentes.textContent = String(pendentes.length);
     mostrarCartoes(telas.previaRascunhos, rascunhos.slice(0, 2), 'Nenhum rascunho no aparelho.');
-    mostrarCartoes(telas.previaPendentes, pendentes.slice(0, 2), 'Nenhum envio aguardando confirmação.');
+    mostrarCartoes(telas.previaPendentes, pendentes.slice(0, 2), 'Nenhum pedido aguardando sincronização.');
     mostrarCartoes(telas.listaRascunhos, rascunhos, 'Nenhum rascunho no aparelho.');
-    mostrarCartoes(telas.listaPendentes, pendentes, 'Nenhum envio aguardando confirmação.');
-    mostrarCartoes(telas.confirmadosLocais, confirmados, 'Nenhum pedido confirmado salvo no aparelho.');
+    mostrarCartoes(telas.listaPendentes, pendentes, 'Nenhum pedido aguardando sincronização.');
+    mostrarCartoes(telas.enviadosLocais, enviados, 'Nenhum pedido enviado salvo no aparelho.');
   }
 
   function mostrarCartoes(destino: HTMLElement, pedidos: PedidoLocal[], vazio: string) {
@@ -187,8 +187,8 @@ export function iniciarRascunhos(
     const pendente = pedido.estado === 'aguardando_confirmacao';
     if (pendente) card.classList.add('aguardando');
     const topo = texto('div', '', 'linha-titulo');
-    topo.append(texto('span', pedido.estado === 'confirmado' ? `Pedido nº ${pedido.numero}` : 'Aguardando confirmação',
-      pendente ? 'selo pendente' : 'selo confirmado'), data);
+    topo.append(texto('span', pedido.estado === 'confirmado' ? `Pedido nº ${pedido.numero}` : 'Aguardando sincronização',
+      pendente ? 'selo pendente' : 'eyebrow'), data);
     const detalhes = document.createElement('details');
     detalhes.open = expandido;
     detalhes.append(texto('summary', 'Ver resumo do envio'));
@@ -201,7 +201,9 @@ export function iniciarRascunhos(
     }
     if (!pendente) detalhes.append(texto('p', 'Itens do envio original. Consulte os dados vigentes com internet.'));
     detalhes.append(itens);
-    card.append(topo, texto('h3', pedido.clienteNome), detalhes);
+    card.append(topo, texto('h3', pedido.clienteNome));
+    if (!pendente) card.append(texto('p', 'Enviado. Consulte a situação com internet.', 'texto-secundario'));
+    card.append(detalhes);
     return card;
   }
 
@@ -219,8 +221,8 @@ export function iniciarRascunhos(
         const expirou = resultados.some((r) => r.estado === 'pendente' && r.motivo === 'http' && [401, 403].includes(r.status));
         if (expirou) { semSessao(); return; }
         const falhou = resultados.some((r) => r.estado === 'pendente');
-        if (falhou) statusFila.textContent = 'Sem resposta do administrativo ou pedido não confirmado. O envio continua salvo no aparelho.';
-        else if (numeros.length) statusFila.textContent = `Confirmação recuperada: pedido nº ${numeros.join(', ')}.`;
+        if (falhou) statusFila.textContent = 'A sincronização não terminou. O envio continua salvo no aparelho.';
+        else if (numeros.length) statusFila.textContent = `Enviado ao administrativo: pedido nº ${numeros.join(', ')}.`;
         await mostrarFila();
         if (numeros.length) aoConfirmar();
       } while (ativo && repetir);
@@ -726,7 +728,7 @@ export function iniciarRascunhos(
       telas.previaPendentes.replaceChildren();
       telas.listaRascunhos.replaceChildren();
       telas.listaPendentes.replaceChildren();
-      telas.confirmadosLocais.replaceChildren();
+      telas.enviadosLocais.replaceChildren();
       telas.totalRascunhos.textContent = '0';
       telas.totalPendentes.textContent = '0';
       statusFila.textContent = '';
