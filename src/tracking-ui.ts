@@ -3,46 +3,68 @@ import type { Acompanhamento, PaginaVendas, Vendedor } from './tracking.js';
 import { iniciarRascunhos } from './field-draft-ui.js';
 import { controlesDeCorrecao } from './corrections-ui.js';
 import { perfilOffline, permitirAcessoOffline } from './browser-drafts.js';
+import { botao, icone, texto } from './field-ui.js';
 
 function porId<T extends HTMLElement>(id: string, tipo: { new(): T }): T {
   const elemento = document.getElementById(id);
   if (!(elemento instanceof tipo)) throw new Error(`Elemento inválido: ${id}`);
   return elemento;
 }
+const acesso = porId('acesso', HTMLElement);
 const form = porId('entrar', HTMLFormElement);
 const login = porId('login', HTMLInputElement);
 const senha = porId('senha', HTMLInputElement);
 const entrar = porId('botao-entrar', HTMLButtonElement);
+const mostrarSenha = porId('mostrar-senha', HTMLButtonElement);
 const permitirOffline = porId('permitir-offline', HTMLInputElement);
+const retomada = porId('retomada-offline', HTMLElement);
 const abrirOffline = porId('abrir-offline', HTMLButtonElement);
 const fecharOffline = porId('fechar-offline', HTMLButtonElement);
-const painel = porId('painel', HTMLElement);
-const rascunhos = porId('painel-rascunhos', HTMLElement);
+const appCampo = porId('app-campo', HTMLElement);
+const barraApp = porId('barra-app', HTMLElement);
+const telaAtual = porId('tela-atual', HTMLElement);
+const navegacao = porId('navegacao', HTMLElement);
+const voltarPedidos = porId('voltar-pedidos', HTMLButtonElement);
+const sincronizar = porId('sincronizar', HTMLButtonElement);
+const telas = {
+  inicio: porId('inicio', HTMLElement),
+  novo: porId('painel-rascunhos', HTMLElement),
+  rascunhos: porId('rascunhos-salvos', HTMLElement),
+  pedidos: porId('painel', HTMLElement),
+  detalhe: porId('detalhe-pedido', HTMLElement),
+};
+type Tela = keyof typeof telas;
+const rotulos: Record<Tela, string> = {
+  inicio: 'Painel', novo: 'Novo pedido', rascunhos: 'Rascunhos', pedidos: 'Meus pedidos', detalhe: 'Detalhes do pedido',
+};
+const botoesNav = navegacao.querySelectorAll<HTMLButtonElement>('button[data-ir]');
 const nome = porId('vendedor', HTMLElement);
+const tituloInicio = porId('titulo-inicio', HTMLElement);
 const lista = porId('lista-vendas', HTMLElement);
 const mais = porId('mais', HTMLButtonElement);
 const atualizar = porId('atualizar', HTMLButtonElement);
 const sair = porId('sair', HTMLButtonElement);
 const status = porId('status', HTMLElement);
 const erro = porId('erro', HTMLElement);
-const estadoConexao = document.getElementById('estado-conexao');
+const totalConfirmados = porId('total-confirmados', HTMLElement);
+const ultimaConsulta = porId('ultima-consulta', HTMLElement);
+const seloRede = porId('selo-rede', HTMLElement);
+const resumoRede = porId('resumo-rede', HTMLElement);
+const estadoConexao = porId('estado-conexao', HTMLElement);
+const pedidosLocais = porId('pedidos-locais', HTMLElement);
+const estadoFila = porId('estado-fila', HTMLElement);
+const confirmadosLocais = porId('confirmados-locais', HTMLElement);
+const pedidosConfirmados = porId('pedidos-confirmados', HTMLElement);
+const filtros = document.querySelectorAll<HTMLButtonElement>('button[data-filtro-pedidos]');
 const base = location.origin + '/api-amendoas-adm';
 const api = criarAcompanhamento(base);
 const instalacaoSegura = location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost';
-const avisoAmbiente = document.getElementById('aviso-ambiente');
-if (avisoAmbiente instanceof HTMLElement && /(?:^|\.)[^.]*-dsv\./i.test(location.hostname)) {
-  avisoAmbiente.textContent = 'Ambiente de desenvolvimento (DSV) — dados de teste';
+const avisoAmbiente = porId('aviso-ambiente', HTMLElement);
+if (/(?:^|\.)[^.]*-dsv\./i.test(location.hostname)) {
+  avisoAmbiente.textContent = 'Ambiente de desenvolvimento (DSV) · dados de teste';
   avisoAmbiente.hidden = false;
   document.title = `[DSV] ${document.title}`;
 }
-
-function mostrarConexao() {
-  if (estadoConexao) estadoConexao.textContent = navigator.onLine ? '' : 'Sem conexão. Use os pedidos salvos neste aparelho.';
-}
-
-window.addEventListener('online', mostrarConexao);
-window.addEventListener('offline', mostrarConexao);
-mostrarConexao();
 
 const hora = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Belem' });
 const situacoes: Record<Acompanhamento['situacao'], string> = {
@@ -63,27 +85,70 @@ const erros = {
   conflito: 'O pedido mudou. Atualize a consulta.',
 };
 type Falha = keyof typeof erros;
+type Filtro = 'todos' | 'pendentes' | 'confirmados';
+type PedidoConfirmado = PaginaVendas['pedidos'][number];
 let sessao: Vendedor | null = null;
 let cursor: number | null = null;
-let pararRascunhos: (() => void) | undefined;
+let listagem = 0;
+let rascunhos: ReturnType<typeof iniciarRascunhos> | undefined;
+let filtroAtual: Filtro = 'todos';
+let origemDetalhe: HTMLElement | null = null;
 
-function texto<K extends keyof HTMLElementTagNameMap>(tag: K, conteudo: string): HTMLElementTagNameMap[K] {
-  const elemento = document.createElement(tag);
-  elemento.textContent = conteudo;
-  return elemento;
+function aplicarFiltro(filtro = filtroAtual) {
+  filtroAtual = filtro;
+  const soLocais = !sessao || !navigator.onLine;
+  pedidosLocais.hidden = filtro === 'confirmados';
+  pedidosLocais.dataset.filtro = filtro;
+  confirmadosLocais.hidden = !soLocais || filtro === 'pendentes';
+  pedidosConfirmados.hidden = soLocais || filtro === 'pendentes';
+  for (const item of filtros) item.setAttribute('aria-pressed', String(item.dataset.filtroPedidos === filtro));
+}
+
+function mostrarConexao() {
+  const conectado = navigator.onLine;
+  seloRede.textContent = conectado ? 'Online' : 'Offline';
+  seloRede.classList.toggle('sem-rede', !conectado);
+  resumoRede.textContent = conectado ? 'Conexão ativa' : 'Sem conexão';
+  estadoConexao.textContent = !sessao ? 'Acesso no aparelho. Entre com a mesma conta para sincronizar e consultar entregas.'
+    : conectado ? '' : 'Sem conexão. Use os pedidos salvos neste aparelho.';
+  sincronizar.disabled = !sessao || !conectado;
+  aplicarFiltro();
+}
+
+function mostrarTela(tela: Tela, focar = true) {
+  const destino = telas[tela];
+  const mudou = destino.hidden;
+  for (const bloco of Object.values(telas)) bloco.hidden = bloco !== destino;
+  if (tela !== 'detalhe') telas.detalhe.replaceChildren();
+  telaAtual.textContent = rotulos[tela];
+  estadoFila.hidden = tela !== 'inicio' && tela !== 'pedidos';
+  voltarPedidos.hidden = tela !== 'detalhe';
+  navegacao.hidden = tela === 'detalhe';
+  document.body.classList.toggle('com-navegacao', !navegacao.hidden);
+  for (const botao of botoesNav) {
+    if (botao.dataset.ir === tela) botao.setAttribute('aria-current', 'page');
+    else botao.removeAttribute('aria-current');
+  }
+  if (mudou) window.scrollTo(0, 0);
+  if (focar) destino.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
 }
 
 function limparSessao() {
-  pararRascunhos?.();
-  pararRascunhos = undefined;
-  rascunhos.hidden = true;
-  fecharOffline.hidden = true;
+  rascunhos?.encerrar();
+  rascunhos = undefined;
   sessao = null;
-  painel.hidden = true;
-  form.hidden = false;
+  cursor = null;
+  origemDetalhe = null;
+  appCampo.hidden = barraApp.hidden = navegacao.hidden = true;
+  acesso.hidden = false;
+  document.body.classList.remove('com-navegacao', 'na-area-vendedor');
+  for (const tela of Object.values(telas)) tela.hidden = true;
+  telas.detalhe.replaceChildren();
   lista.replaceChildren();
-  status.textContent = '';
-  abrirOffline.hidden = !perfilOffline();
+  status.textContent = ultimaConsulta.textContent = '';
+  totalConfirmados.textContent = '—';
+  mais.hidden = true;
+  retomada.hidden = !perfilOffline();
 }
 
 function falha(codigo: Falha) {
@@ -91,16 +156,38 @@ function falha(codigo: Falha) {
   erro.textContent = erros[codigo];
 }
 
-function abrirRascunhos(usuario: Vendedor['usuario'], token: string | null) {
-  pararRascunhos?.();
-  pararRascunhos = undefined;
-  rascunhos.hidden = true;
+function abrirAreaVendedor(usuario: Vendedor['usuario'], token: string | null) {
   try {
-    pararRascunhos = iniciarRascunhos(rascunhos, api, usuario, token, base, () => falha('sessao'), () => void listar());
-    rascunhos.hidden = false;
+    rascunhos = iniciarRascunhos({
+      editor: telas.novo,
+      previaRascunhos: porId('previa-rascunhos', HTMLElement),
+      previaPendentes: porId('previa-pendentes', HTMLElement),
+      listaRascunhos: porId('lista-rascunhos', HTMLElement),
+      listaPendentes: porId('lista-pendentes', HTMLElement),
+      confirmadosLocais,
+      totalRascunhos: porId('total-rascunhos', HTMLElement),
+      totalPendentes: porId('total-pendentes', HTMLElement),
+      sincronizar,
+      tentar: porId('tentar-sincronizar', HTMLButtonElement),
+      statusFila: estadoFila,
+      abrirEditor: () => mostrarTela('novo'),
+      sairDoEditor: () => mostrarTela('rascunhos'),
+      aoEnviar: () => { aplicarFiltro('pendentes'); mostrarTela('pedidos'); },
+    }, api, usuario, token, base, () => falha('sessao'), () => void listar());
   } catch {
     erro.textContent = 'Rascunhos indisponíveis neste navegador.';
   }
+  tituloInicio.textContent = `Olá, ${usuario.nome}`;
+  nome.textContent = usuario.nome;
+  fecharOffline.hidden = Boolean(token);
+  sair.hidden = atualizar.hidden = !token;
+  acesso.hidden = true;
+  appCampo.hidden = barraApp.hidden = false;
+  document.body.classList.add('na-area-vendedor');
+  aplicarFiltro('todos');
+  mostrarConexao();
+  mostrarTela('inicio');
+  if (token) void listar();
 }
 
 function qtd(valor: string, unidade: Acompanhamento['itens'][number]['unidade']): string {
@@ -108,91 +195,144 @@ function qtd(valor: string, unidade: Acompanhamento['itens'][number]['unidade'])
   return `${valor.replace('.', ',')} ${unidade}${sufixo}`;
 }
 
-function renderEntregas(d: Acompanhamento): DocumentFragment {
+function renderEntregas(pedido: Acompanhamento): DocumentFragment {
   const resultado = document.createDocumentFragment();
-  const situacao = texto('h4', situacoes[d.situacao]);
-  situacao.className = 'situacao-entrega';
-  resultado.append(situacao);
-  for (const item of d.itens) {
+  resultado.append(texto('p', situacoes[pedido.situacao], `selo ${pedido.situacao}`));
+  for (const item of pedido.itens) {
+    const cartao = texto('section', '', 'cartao');
+    const titulo = texto('div', '', 'linha-titulo');
+    titulo.append(texto('h3', item.apresentacao), icone('caixa', 'icone item-icone'));
+    const recebido = Math.min(100, Math.round(100 * Number(item.recebida) / (Number(item.pedida) || 1)));
+    const linhaProgresso = texto('div', '', 'linha-progresso');
+    const progresso = document.createElement('progress');
+    progresso.max = 100;
+    progresso.value = recebido;
+    progresso.setAttribute('aria-label', `Recebido de ${item.apresentacao}`);
+    linhaProgresso.append(progresso, texto('span', `${recebido}% recebido`));
     const medidas: [string, string][] = [
       ['Pedido', item.pedida], ['Despachado', item.despachada], ['Recebido', item.recebida],
       ['Em trânsito', item.emTransito], ['Recusado', item.recusada],
       ['A despachar', item.pendenteDespacho], ['A receber', item.pendenteRecebimento],
     ];
     if (Number(item.cancelada) > 0) medidas.push(['Cancelado', item.cancelada]);
-    const resumo = document.createElement('dl');
-    resumo.className = 'quantidades-entrega';
+    const resumo = texto('dl', '', 'quantidades-entrega');
     for (const [rotulo, valor] of medidas) {
       const par = document.createElement('div');
       par.append(texto('dt', rotulo), texto('dd', qtd(valor, item.unidade)));
       resumo.append(par);
     }
-    resultado.append(texto('h5', item.apresentacao), resumo);
+    cartao.append(titulo, linhaProgresso, resumo);
+    resultado.append(cartao);
   }
-  for (const remessa of d.remessas) {
-    const bloco = document.createElement('section');
-    const registro = remessa.recebimento;
-    bloco.append(texto('strong', `Remessa nº ${remessa.numero} · ${modalidades[remessa.modalidade]}`));
-    bloco.append(texto('p', registro ? `Recebimento confirmado em ${hora.format(new Date(registro.confirmadoEm))}` : 'Recebimento ainda não confirmado.'));
-    const linhas = document.createElement('ul');
-    for (const item of remessa.itens) {
-      const rec = registro?.itens.find(({ apresentacaoId }) => apresentacaoId === item.apresentacaoId);
-      linhas.append(texto('li', `${item.apresentacao}. Despachado: ${qtd(item.despachada, item.unidade)}.`
-        + (rec ? ` Recebido: ${qtd(rec.recebida, item.unidade)}. Recusado: ${qtd(rec.recusada, item.unidade)}.` : '')));
+  const historico = texto('section', '', 'tela-pilha');
+  historico.append(texto('h2', 'Linha do tempo de remessas'));
+  if (!pedido.remessas.length) historico.append(texto('p', 'Nenhuma remessa despachada.', 'cartao texto-secundario'));
+  else {
+    const linha = texto('div', '', 'timeline');
+    for (const remessa of pedido.remessas) {
+      const bloco = texto('article', '', 'remessa');
+      const registro = remessa.recebimento;
+      bloco.append(texto('h3', `Remessa nº ${remessa.numero}`), texto('p', modalidades[remessa.modalidade]),
+        texto('span', registro ? 'Recebimento confirmado' : 'Aguardando recebimento', registro ? 'selo confirmado' : 'selo pendente'));
+      if (registro) bloco.append(texto('p', `Confirmado em ${hora.format(new Date(registro.confirmadoEm))}`));
+      const itens = document.createElement('ul');
+      for (const item of remessa.itens) {
+        const rec = registro?.itens.find(({ apresentacaoId }) => apresentacaoId === item.apresentacaoId);
+        itens.append(texto('li', `${item.apresentacao}. Despachado: ${qtd(item.despachada, item.unidade)}.`
+          + (rec ? ` Recebido: ${qtd(rec.recebida, item.unidade)}. Recusado: ${qtd(rec.recusada, item.unidade)}.` : '')));
+      }
+      bloco.append(itens);
+      linha.append(bloco);
     }
-    bloco.append(linhas);
-    resultado.append(bloco);
+    historico.append(linha);
   }
+  resultado.append(historico);
   return resultado;
 }
 
-function vendaCard(pedido: PaginaVendas['pedidos'][number]) {
-  const card = document.createElement('article');
-  card.className = 'pedido-confirmado';
-  const btn = texto('button', 'Ver entregas');
-  btn.type = 'button';
-  btn.className = 'secundario';
-  const detalhes = document.createElement('div');
+function abrirDetalhe(pedido: PedidoConfirmado, origem: HTMLElement, abrirCorrecoes = false) {
+  const atual = sessao;
+  if (!atual) return;
+  origemDetalhe = origem;
+  const topo = texto('div', '', 'cartao');
+  const titulo = texto('h1', pedido.cliente);
+  titulo.id = 'titulo-detalhe';
+  titulo.tabIndex = -1;
+  topo.append(texto('p', `Pedido nº ${pedido.numero}`, 'eyebrow'), titulo, texto('p', hora.format(new Date(pedido.fechadoEm))));
+  const detalhes = texto('div', '', 'tela-pilha');
   detalhes.setAttribute('aria-live', 'polite');
-  btn.addEventListener('click', async () => {
-    const atual = sessao;
-    if (!atual || btn.disabled) return;
-    btn.disabled = true;
-    detalhes.textContent = 'Consultando entregas…';
-    erro.textContent = '';
-    const r = await api.entregas(atual.token, pedido.numero);
-    if (atual !== sessao || !card.isConnected) return;
-    btn.disabled = false;
-    btn.textContent = 'Atualizar entregas';
-    detalhes.replaceChildren();
-    if (r.success) detalhes.append(renderEntregas(r.data));
-    else falha(r.error);
+  const atualizarEntregas = botao('Atualizar entregas', 'secundario');
+  const correcoes = texto('section', '', 'cartao');
+  correcoes.id = 'correcoes-detalhe';
+  const controles = controlesDeCorrecao({
+    api, numero: pedido.numero, sessaoAtual: () => sessao?.token ?? null, semSessao: () => falha('sessao'),
   });
-  card.append(texto('h3', `Pedido nº ${pedido.numero} · ${pedido.cliente}`), texto('p', hora.format(new Date(pedido.fechadoEm))),
-    btn, detalhes, controlesDeCorrecao({
-      api, numero: pedido.numero, sessaoAtual: () => sessao?.token ?? null, semSessao: () => falha('sessao'),
-    }));
+  correcoes.append(texto('h2', 'Solicitação de correções'),
+    texto('p', 'Alterações de quantidade ou preço exigem aprovação antes da primeira saída.'), controles);
+  telas.detalhe.replaceChildren(topo, detalhes, atualizarEntregas, correcoes);
+  mostrarTela('detalhe');
+
+  async function carregarEntregas() {
+    if (atualizarEntregas.disabled || !atual) return;
+    atualizarEntregas.disabled = true;
+    detalhes.textContent = 'Consultando entregas…';
+    const r = await api.entregas(atual.token, pedido.numero);
+    if (atual !== sessao || !detalhes.isConnected) return;
+    atualizarEntregas.disabled = false;
+    if (r.success) detalhes.replaceChildren(renderEntregas(r.data));
+    else if (r.error === 'sessao') falha(r.error);
+    else detalhes.replaceChildren(texto('p', erros[r.error], 'mensagem'));
+  }
+  atualizarEntregas.addEventListener('click', () => void carregarEntregas());
+  void carregarEntregas();
+  if (abrirCorrecoes) controles.querySelector('button')?.click();
+}
+
+function vendaCard(pedido: PedidoConfirmado) {
+  const card = texto('article', '', 'pedido-confirmado');
+  const topo = texto('div', '', 'linha-titulo');
+  const data = texto('time', hora.format(new Date(pedido.fechadoEm)));
+  data.dateTime = pedido.fechadoEm;
+  topo.append(texto('span', `Pedido nº ${pedido.numero}`, 'eyebrow'), data);
+  const acoes = texto('div', '', 'acoes-pedido');
+  const entregas = botao('Ver entregas');
+  const correcoes = botao('Correções', 'secundario');
+  entregas.addEventListener('click', () => abrirDetalhe(pedido, entregas));
+  correcoes.addEventListener('click', () => abrirDetalhe(pedido, correcoes, true));
+  acoes.append(entregas, correcoes);
+  card.append(topo, texto('h3', pedido.cliente), texto('span', 'Confirmado pelo administrativo', 'selo confirmado'), acoes);
   return card;
 }
 
 async function listar(continuar = false) {
   const atual = sessao;
-  if (!atual || (continuar && cursor === null)) return;
-  erro.textContent = '';
+  if (!atual || !navigator.onLine || (continuar && cursor === null)) return;
+  const consulta = ++listagem;
   mais.disabled = atualizar.disabled = true;
   status.textContent = 'Consultando pedidos…';
   const r = await api.listar(atual.token, continuar ? cursor ?? undefined : undefined);
-  if (atual !== sessao) return;
+  if (atual !== sessao || consulta !== listagem) return;
   mais.disabled = atualizar.disabled = false;
   status.textContent = '';
-  if (!r.success) { falha(r.error); return; }
+  if (!r.success) {
+    if (r.error === 'sessao') falha(r.error);
+    else status.textContent = erros[r.error];
+    return;
+  }
   cursor = r.data.proximoAntesDe;
   if (!continuar) lista.replaceChildren();
   lista.append(...r.data.pedidos.map(vendaCard));
+  totalConfirmados.textContent = String(lista.childElementCount);
+  ultimaConsulta.textContent = `Atualizado em ${hora.format(new Date())}`;
   if (!continuar && !r.data.pedidos.length) status.textContent = 'Nenhum pedido confirmado para este vendedor.';
   mais.hidden = cursor === null;
 }
 
+mostrarSenha.addEventListener('click', () => {
+  const visivel = senha.type === 'password';
+  senha.type = visivel ? 'text' : 'password';
+  mostrarSenha.setAttribute('aria-pressed', String(visivel));
+});
 form.addEventListener('submit', async (evento) => {
   evento.preventDefault();
   if (!instalacaoSegura || entrar.disabled) return;
@@ -201,31 +341,53 @@ form.addEventListener('submit', async (evento) => {
   erro.textContent = '';
   const r = await api.entrar(login.value.trim(), senha.value);
   senha.value = '';
+  senha.type = 'password';
+  mostrarSenha.setAttribute('aria-pressed', 'false');
   entrar.disabled = false;
   entrar.textContent = 'Entrar';
   if (!r.success) { falha(r.error); return; }
   sessao = r.data;
-  nome.textContent = r.data.usuario.nome;
-  form.hidden = true;
-  painel.hidden = false;
-  fecharOffline.hidden = true;
-  abrirOffline.hidden = true;
   try {
     permitirAcessoOffline(permitirOffline.checked ? r.data.usuario : null);
   } catch {
     erro.textContent = 'O navegador não conseguiu salvar a preferência de acesso offline.';
   }
-  abrirRascunhos(r.data.usuario, r.data.token);
-  void listar();
+  abrirAreaVendedor(r.data.usuario, r.data.token);
 });
 abrirOffline.addEventListener('click', () => {
   const perfil = perfilOffline();
-  if (!perfil || sessao) return;
-  abrirRascunhos(perfil, null);
-  abrirOffline.hidden = true;
-  fecharOffline.hidden = false;
+  if (!perfil || sessao || entrar.disabled) return;
+  erro.textContent = '';
+  abrirAreaVendedor(perfil, null);
 });
 fecharOffline.addEventListener('click', limparSessao);
+voltarPedidos.addEventListener('click', () => {
+  mostrarTela('pedidos', !origemDetalhe?.isConnected);
+  origemDetalhe?.focus();
+  origemDetalhe = null;
+});
+for (const item of document.querySelectorAll<HTMLButtonElement>('button[data-ir]')) {
+  item.addEventListener('click', () => {
+    switch (item.dataset.ir) {
+      case 'novo': rascunhos?.novoPedido(); break;
+      case 'inicio': case 'rascunhos':
+        rascunhos?.cancelarNavegacao();
+        mostrarTela(item.dataset.ir);
+        break;
+      case 'pedidos':
+        rascunhos?.cancelarNavegacao();
+        aplicarFiltro(item.dataset.filtro === 'pendentes' ? 'pendentes' : item.dataset.filtro === 'confirmados' ? 'confirmados' : 'todos');
+        mostrarTela('pedidos');
+        break;
+    }
+  });
+}
+for (const item of filtros) {
+  item.addEventListener('click', () => {
+    const valor = item.dataset.filtroPedidos;
+    if (valor === 'todos' || valor === 'pendentes' || valor === 'confirmados') aplicarFiltro(valor);
+  });
+}
 mais.addEventListener('click', () => void listar(true));
 atualizar.addEventListener('click', () => void listar());
 sair.addEventListener('click', () => {
@@ -237,11 +399,13 @@ sair.addEventListener('click', () => {
   limparSessao();
   if (antes) void api.sair(antes.token);
 });
+window.addEventListener('online', () => { mostrarConexao(); void listar(); });
+window.addEventListener('offline', mostrarConexao);
 if (!instalacaoSegura) {
   entrar.disabled = true;
   erro.textContent = 'Abra o aplicativo por HTTPS antes de informar sua senha.';
 } else {
-  abrirOffline.hidden = !perfilOffline();
+  retomada.hidden = !perfilOffline();
   if (!document.documentElement.hasAttribute('data-android-embarcado') && 'serviceWorker' in navigator) {
     void navigator.serviceWorker.register('./sw.js').catch(() => {
       porId('aviso-offline', HTMLElement).textContent = 'O navegador não preparou a abertura sem internet.';
