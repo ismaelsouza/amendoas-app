@@ -72,7 +72,7 @@ export function iniciarRascunhos(
     rotuloNome, nomeProvisorio, novo, avisoCatalogo);
   const buscaClientes = montarBuscaCliente(
     (cliente) => void selecionarCliente(cliente),
-    token ? (documento) => void consultarCadastro(documento, token) : null,
+    token ? (termo, documento) => void iniciarCadastro(termo, documento, token) : null,
     encerrar.signal,
   );
   const clientesSalvos = lerClientes(usuario.id);
@@ -555,19 +555,43 @@ export function iniciarRascunhos(
     finally { buscaClientes.ocupada = false; }
   }
 
-  function oferecerCadastro(documento: string, rascunhos: RascunhoLocal[], alvo: string, tentativa: number, tokenAtual: string) {
+  function oferecerCadastro(
+    sugestao: { cnpj: string; cnpjConsultado: boolean; nome: string },
+    rascunhos: RascunhoLocal[], alvo: string, tentativa: number, tokenAtual: string,
+  ) {
     editandoId = '';
+    const conferindo = () => ativo && tentativa === navegacao;
+    async function usarCadastroExistente(catalogo: CatalogoCliente, vendaId: string) {
+      const compativeis = await rascunhosCompativeis(catalogo.cliente.id);
+      if (!conferindo()) return;
+      estado.textContent = `CNPJ já cadastrado: ${catalogo.cliente.nome}. Confira o vínculo com o rascunho.`;
+      void atualizarClientes();
+      oferecerVinculo(catalogo.cliente, catalogo, compativeis, vendaId);
+    }
     const formulario = formularioNovoCliente({
-      cnpj: documento, escolha: escolherRascunho(rascunhos, alvo),
-      sugerirNome: (id) => rascunhos.find((p) => p.vendaId === id)?.cliente.nome ?? '',
+      cnpj: sugestao.cnpj, cnpjConsultado: sugestao.cnpjConsultado, escolha: escolherRascunho(rascunhos, alvo),
+      sugerirNome: (id) => sugestao.nome || rascunhos.find((p) => p.vendaId === id)?.cliente.nome || '',
       async cadastrar(dados, vendaId) {
-        if (!ativo || tentativa !== navegacao || buscaClientes.ocupada) return;
+        if (!conferindo() || buscaClientes.ocupada) return;
+        if (!navigator.onLine) return 'Conecte-se à internet para cadastrar o supermercado.';
         buscaClientes.ocupada = true;
         try {
+          if (!sugestao.cnpjConsultado) {
+            const consulta = await api.consultarCliente(tokenAtual, dados.cnpj);
+            if (!conferindo()) return;
+            if (consulta.success) {
+              await usarCadastroExistente(consulta.data, vendaId);
+              return;
+            }
+            if (consulta.error === 'sessao') { semSessao(); return; }
+            if (consulta.error === 'invalido') return 'Confira o CNPJ informado.';
+            if (consulta.error !== 'nao_encontrado') return 'Não foi possível verificar o CNPJ. Tente novamente.';
+          }
           const r = await api.cadastrarCliente(tokenAtual, dados);
-          if (!ativo || tentativa !== navegacao) return;
+          if (!conferindo()) return;
           if (r.success) {
-            estado.textContent = 'Supermercado cadastrado. Confira as quantidades e os preços antes de enviar.';
+            buscaClientes.limpar();
+            estado.textContent = 'Supermercado cadastrado e enviado para conferência no administrativo. Confira as quantidades e os preços antes de enviar o pedido.';
             void atualizarClientes();
             try { await vincularRascunho(r.data.cliente, r.data, vendaId, tentativa); }
             catch { return 'O cadastro foi salvo, mas o rascunho não pôde ser vinculado. Busque o CNPJ para retomar.'; }
@@ -575,17 +599,14 @@ export function iniciarRascunhos(
           }
           if (r.error === 'sessao') { semSessao(); return; }
           if (r.error === 'conflito') {
-            const existente = await api.consultarCliente(tokenAtual, documento);
-            if (!ativo || tentativa !== navegacao) return;
+            const existente = await api.consultarCliente(tokenAtual, dados.cnpj);
+            if (!conferindo()) return;
             if (!existente.success) {
               if (existente.error === 'sessao') semSessao();
               else return 'O CNPJ já está cadastrado. Busque o CNPJ para usar o cadastro existente.';
               return;
             }
-            const compativeis = await rascunhosCompativeis(existente.data.cliente.id);
-            if (!ativo || tentativa !== navegacao) return;
-            estado.textContent = `CNPJ já cadastrado: ${existente.data.cliente.nome}. Confira o vínculo com o rascunho.`;
-            oferecerVinculo(existente.data.cliente, existente.data, compativeis, vendaId);
+            await usarCadastroExistente(existente.data, vendaId);
             return;
           }
           return r.error === 'invalido' ? 'Confira o nome, o endereço e o telefone com DDD.'
@@ -608,31 +629,37 @@ export function iniciarRascunhos(
     mostrarEdicao(titulo, formulario, voltar);
   }
 
-  async function consultarCadastro(documento: string, tokenAtual: string) {
+  async function iniciarCadastro(termo: string, documento: string | null, tokenAtual: string) {
     if (!ativo || !navigator.onLine || buscaClientes.ocupada) return;
     const tentativa = ++navegacao;
     const alvo = editandoId;
     buscaClientes.ocupada = true;
-    estado.textContent = 'Consultando cadastro…';
+    estado.textContent = '';
     try {
-      const r = await api.consultarCliente(tokenAtual, documento);
-      if (!ativo || tentativa !== navegacao) return;
-      if (!r.success) {
-        if (r.error === 'sessao') { semSessao(); return; }
-        if (r.error === 'nao_encontrado') {
-          const rascunhos = await rascunhosCompativeis(null);
-          if (!ativo || tentativa !== navegacao) return;
+      let cnpjConsultado = false;
+      const pareceCnpj = documento !== null || (/^[0-9A-Z./-]+$/i.test(termo) && /[\d./]/.test(termo));
+      if (documento !== null) {
+        estado.textContent = 'Consultando cadastro…';
+        const r = await api.consultarCliente(tokenAtual, documento);
+        if (!ativo || tentativa !== navegacao) return;
+        if (r.success) {
           buscaClientes.limpar();
-          estado.textContent = 'CNPJ não cadastrado no Essentials. Preencha os dados do supermercado.';
-          oferecerCadastro(documento, rascunhos, alvo, tentativa, tokenAtual);
+          void atualizarClientes();
+          await abrirCadastroEncontrado(r.data.cliente, r.data, alvo, tentativa);
           return;
         }
-        estado.textContent = r.error === 'invalido' ? 'Confira o CNPJ.' : 'Não foi possível consultar o cliente.';
-        return;
+        if (r.error === 'sessao') { semSessao(); return; }
+        if (r.error !== 'nao_encontrado' && r.error !== 'invalido') {
+          estado.textContent = 'Não foi possível consultar o cliente.';
+          return;
+        }
+        cnpjConsultado = r.error === 'nao_encontrado';
+        estado.textContent = cnpjConsultado ? 'CNPJ não cadastrado no Essentials. Preencha os dados do supermercado.' : 'Confira o CNPJ informado.';
       }
-      buscaClientes.limpar();
-      void atualizarClientes();
-      await abrirCadastroEncontrado(r.data.cliente, r.data, alvo, tentativa);
+      const rascunhos = await rascunhosCompativeis(null);
+      if (!ativo || tentativa !== navegacao) return;
+      const cnpj = documento ?? (pareceCnpj ? termo.slice(0, 18) : '');
+      oferecerCadastro({ cnpj, cnpjConsultado, nome: pareceCnpj ? '' : termo }, rascunhos, alvo, tentativa, tokenAtual);
     } catch { erroLocal(); }
     finally { buscaClientes.ocupada = false; }
   }
