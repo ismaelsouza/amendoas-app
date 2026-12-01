@@ -61,10 +61,16 @@ const base = location.origin + '/api-amendoas-adm';
 const api = criarAcompanhamento(base);
 const instalacaoSegura = location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost';
 const avisoAmbiente = porId('aviso-ambiente', HTMLElement);
-if (/(?:^|\.)[^.]*-dsv\./i.test(location.hostname)) {
+const host = location.hostname;
+if (/(?:^|\.)[^.]*-dsv\./i.test(host)) {
   avisoAmbiente.textContent = 'Ambiente de desenvolvimento (DSV) · dados de teste';
   avisoAmbiente.hidden = false;
   document.title = `[DSV] ${document.title}`;
+} else if (host === 'app-amendoas-hml.homologacao-app.com.br' || host === 'homologacao-app.com.br') {
+  avisoAmbiente.textContent = 'Ambiente de homologação (HML)';
+  avisoAmbiente.classList.add('aviso-ambiente-hml');
+  avisoAmbiente.hidden = false;
+  document.title = `[HML] ${document.title}`;
 }
 
 const hora = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Belem' });
