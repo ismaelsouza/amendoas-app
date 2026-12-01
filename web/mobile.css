@@ -197,6 +197,7 @@ button:disabled { opacity: .56; cursor: default; }
 .nav-novo > span:first-child { display: grid; place-items: center; width: 3.05rem; height: 3.05rem; color: #fff; background: var(--green); border-radius: 50%; box-shadow: 0 3px 9px #13432850; }
 .nav-novo .icone { width: 1.55rem; height: 1.55rem; }
 .aviso-ambiente { padding: .48rem 1rem; text-align: center; font-weight: 800; font-size: .8rem; background: #f5cf80; color: #4e2c0b; }
+.aviso-ambiente-hml { padding-top: calc(.48rem + env(safe-area-inset-top)); background: #ffe58f; color: #48340e; }
 .aviso-rede, .mensagem, #aviso, #erro, #status { padding: .65rem .78rem; margin: .4rem 0 .7rem; border-inline-start: 3px solid #bc8150; border-radius: .4rem; background: var(--amber); color: var(--amber-ink); }
 #erro { color: #8a2824; border-color: #8a2824; background: #fbece8; }
 .aviso-rede:empty, .mensagem:empty, #aviso:empty, #erro:empty, #status:empty { display: none; }
