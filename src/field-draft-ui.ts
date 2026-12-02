@@ -18,7 +18,7 @@ type InterfaceRascunhos = {
   listaRascunhos: HTMLElement; listaPendentes: HTMLElement; enviadosLocais: HTMLElement;
   totalRascunhos: HTMLElement; totalPendentes: HTMLElement;
   sincronizar: HTMLButtonElement; tentar: HTMLButtonElement; statusFila: HTMLElement;
-  abrirEditor(): void; sairDoEditor(): void; aoEnviar(): void;
+  abrirEditor(vendaId?: string): void; sairDoEditor(): void; aoEnviar(): void;
 };
 const avisoSemPrecos = 'Conecte-se e consulte os preços deste cliente antes de enviar.';
 
@@ -33,7 +33,10 @@ function precosDo(catalogo: CatalogoRascunho): Precos {
 export function iniciarRascunhos(
   telas: InterfaceRascunhos, api: Simplificada, usuario: Vendedor['usuario'], token: string | null, base: string,
   semSessao: () => void, aoConfirmar: () => void,
-): { encerrar(): void; novoPedido(): void; cancelarNavegacao(): void } {
+): {
+  encerrar(): void; novoPedido(restaurando?: boolean): void; cancelarNavegacao(): void;
+  abrirRascunho(vendaId: string): Promise<'indisponivel' | void>;
+} {
   const encerrar = new AbortController();
   const locais = new PedidosOffline({
     vendedorId: usuario.id, armazenamento: armazenamentoNoAparelho(localStorage, 'homologacao'),
@@ -92,11 +95,11 @@ export function iniciarRascunhos(
   function mostrarEdicao(...conteudo: HTMLElement[]) {
     escolhaCliente.hidden = true;
     area.replaceChildren(...conteudo);
-    telas.abrirEditor();
+    telas.abrirEditor(editandoId || undefined);
   }
 
-  function novoPedido() {
-    if (buscaClientes.ocupada) return;
+  function novoPedido(restaurando = false) {
+    if (buscaClientes.ocupada && !restaurando) return;
     ++navegacao;
     editandoId = '';
     estado.textContent = '';
@@ -109,12 +112,14 @@ export function iniciarRascunhos(
     if (ativo) estado.textContent = 'Não foi possível abrir ou salvar o rascunho no navegador.';
   }
 
-  async function abrirRascunho(vendaId: string) {
+  async function abrirRascunho(vendaId: string): Promise<'indisponivel' | void> {
     const tentativa = ++navegacao;
     const atualizando = () => ativo && tentativa === navegacao;
     try {
       const atual = (await locais.listar()).find((item) => item.vendaId === vendaId);
-      if (!atualizando() || atual?.estado !== 'rascunho') return;
+      if (!atualizando()) return;
+      if (atual?.estado !== 'rascunho') return 'indisponivel';
+      editandoId = atual.vendaId;
       estado.textContent = '';
       mostrarEdicao(texto('p', 'Abrindo rascunho…'));
       const cliente = atual.cliente;
@@ -717,6 +722,7 @@ export function iniciarRascunhos(
   document.addEventListener('visibilitychange', voltouAoApp);
   return {
     novoPedido,
+    abrirRascunho,
     cancelarNavegacao() { ++navegacao; },
     encerrar() {
       ativo = false;

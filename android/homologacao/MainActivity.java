@@ -90,6 +90,16 @@ public final class MainActivity extends Activity {
         if (web != null) web.evaluateJavascript("window.dispatchEvent(new Event('amendoas:retomado'))", null);
     }
 
+    @Override public void onBackPressed() {
+        if (web == null) {
+            super.onBackPressed();
+            return;
+        }
+        web.evaluateJavascript("window.dispatchEvent(new Event('amendoas:voltar', { cancelable: true }))", resultado -> {
+            if (!"false".equals(resultado) && !isFinishing()) super.onBackPressed();
+        });
+    }
+
     @Override public void onDestroy() {
         if (web != null) {
             setContentView(new FrameLayout(this));
