@@ -94,15 +94,92 @@ const erros = {
 type Falha = keyof typeof erros;
 type Filtro = 'todos' | 'envios' | 'pendentes' | 'confirmados';
 type PedidoEnviado = PaginaVendas['pedidos'][number];
+type Destino =
+  | { tela: 'inicio' | 'rascunhos' }
+  | { tela: 'novo'; vendaId: string | undefined }
+  | { tela: 'pedidos'; filtro: Filtro }
+  | { tela: 'detalhe'; pedido: PedidoEnviado; origem: HTMLElement; correcoes: boolean };
+type Historico = { amendoas: string; posicao: number };
 let sessao: Vendedor | null = null;
 let cursor: number | null = null;
 let listagem = 0;
 let rascunhos: ReturnType<typeof iniciarRascunhos> | undefined;
 let filtroAtual: Filtro = 'todos';
-let origemDetalhe: HTMLElement | null = null;
+let navegacaoLocal: { id: string; posicao: number; destinos: Destino[] } | null = null;
+
+function entradaDoApp(estado: unknown): Historico | null {
+  if (!navegacaoLocal || typeof estado !== 'object' || !estado || !('amendoas' in estado) || !('posicao' in estado)
+    || estado.amendoas !== navegacaoLocal.id || typeof estado.posicao !== 'number'
+    || !Number.isSafeInteger(estado.posicao) || !navegacaoLocal.destinos[estado.posicao]) return null;
+  return { amendoas: estado.amendoas, posicao: estado.posicao };
+}
+
+function navegar(destino: Destino) {
+  const local = navegacaoLocal;
+  if (!local) return;
+  const anterior = local.destinos[local.posicao];
+  if (anterior?.tela === destino.tela
+    && (destino.tela !== 'novo' || (anterior.tela === 'novo' && anterior.vendaId === destino.vendaId))
+    && destino.tela !== 'detalhe') {
+    local.destinos[local.posicao] = destino;
+  } else {
+    local.posicao += 1;
+    local.destinos.splice(local.posicao, local.destinos.length, destino);
+    history.pushState({ amendoas: local.id, posicao: local.posicao } satisfies Historico, '');
+  }
+  renderizarDestino(destino);
+}
+
+function renderizarDestino(destino: Destino, voltarDe?: Destino) {
+  if (destino.tela === 'detalhe') {
+    mostrarDetalhe(destino.pedido, destino.correcoes);
+    return;
+  }
+  if (destino.tela === 'pedidos') aplicarFiltro(destino.filtro);
+  const origem = voltarDe?.tela === 'detalhe' && voltarDe.origem.isConnected ? voltarDe.origem : null;
+  mostrarTela(destino.tela, !origem);
+  origem?.focus();
+}
+
+function voltarNoApp(): boolean {
+  if (!(navegacaoLocal && navegacaoLocal.posicao > 0)) return false;
+  history.back();
+  return true;
+}
+
+window.addEventListener('popstate', (evento) => {
+  const local = navegacaoLocal;
+  if (!local) return;
+  const entrada = entradaDoApp(evento.state);
+  const destino = local.destinos[entrada?.posicao ?? 0];
+  if (!destino) return;
+  const anterior = local.destinos[local.posicao];
+  local.posicao = entrada?.posicao ?? 0;
+  if (!entrada) history.replaceState({ amendoas: local.id, posicao: 0 } satisfies Historico, '');
+  rascunhos?.cancelarNavegacao();
+  if (destino.tela === 'novo') {
+    if (destino.vendaId && rascunhos) {
+      const posicao = local.posicao;
+      void rascunhos.abrirRascunho(destino.vendaId).then((resultado) => {
+        if (resultado !== 'indisponivel' || navegacaoLocal !== local || local.posicao !== posicao) return;
+        const rascunhosSalvos: Destino = { tela: 'rascunhos' };
+        local.destinos[posicao] = rascunhosSalvos;
+        renderizarDestino(rascunhosSalvos);
+      });
+      return;
+    }
+    rascunhos?.novoPedido(true);
+  }
+  renderizarDestino(destino, anterior);
+});
+window.addEventListener('amendoas:voltar', (evento) => {
+  if (voltarNoApp()) evento.preventDefault();
+});
 
 function aplicarFiltro(filtro = filtroAtual) {
   filtroAtual = filtro;
+  const local = navegacaoLocal;
+  if (local?.destinos[local.posicao]?.tela === 'pedidos') local.destinos[local.posicao] = { tela: 'pedidos', filtro };
   const soLocais = !sessao || !navigator.onLine;
   pedidosLocais.hidden = filtro !== 'todos' && filtro !== 'envios';
   pedidosLocais.dataset.filtro = filtro;
@@ -152,7 +229,8 @@ function limparSessao() {
   rascunhos = undefined;
   sessao = null;
   cursor = null;
-  origemDetalhe = null;
+  navegacaoLocal = null;
+  history.replaceState(null, '');
   appCampo.hidden = barraApp.hidden = navegacao.hidden = true;
   acesso.hidden = false;
   document.body.classList.remove('com-navegacao', 'na-area-vendedor');
@@ -184,9 +262,9 @@ function abrirAreaVendedor(usuario: Vendedor['usuario'], token: string | null) {
       sincronizar,
       tentar: porId('tentar-sincronizar', HTMLButtonElement),
       statusFila: estadoFila,
-      abrirEditor: () => mostrarTela('novo'),
-      sairDoEditor: () => mostrarTela('rascunhos'),
-      aoEnviar: () => { aplicarFiltro('todos'); mostrarTela('pedidos'); },
+      abrirEditor: (vendaId) => navegar({ tela: 'novo', vendaId }),
+      sairDoEditor: () => navegar({ tela: 'rascunhos' }),
+      aoEnviar: () => navegar({ tela: 'pedidos', filtro: 'todos' }),
     }, api, usuario, token, base, () => falha('sessao'), () => void listar());
   } catch {
     erro.textContent = 'Rascunhos indisponíveis neste navegador.';
@@ -200,6 +278,8 @@ function abrirAreaVendedor(usuario: Vendedor['usuario'], token: string | null) {
   document.body.classList.add('na-area-vendedor');
   aplicarFiltro('todos');
   mostrarConexao();
+  navegacaoLocal = { id: crypto.randomUUID(), posicao: 0, destinos: [{ tela: 'inicio' }] };
+  history.replaceState({ amendoas: navegacaoLocal.id, posicao: 0 } satisfies Historico, '');
   mostrarTela('inicio');
   if (token) void listar();
 }
@@ -269,10 +349,9 @@ function renderEntregas(pedido: Acompanhamento): DocumentFragment {
   return resultado;
 }
 
-function abrirDetalhe(pedido: PedidoEnviado, origem: HTMLElement, abrirCorrecoes = false) {
+function mostrarDetalhe(pedido: PedidoEnviado, abrirCorrecoes: boolean) {
   const atual = sessao;
   if (!atual) return;
-  origemDetalhe = origem;
   const topo = texto('div', '', 'cartao');
   const titulo = texto('h1', pedido.cliente);
   titulo.id = 'titulo-detalhe';
@@ -318,8 +397,8 @@ function vendaCard(pedido: PedidoEnviado) {
   const acoes = texto('div', '', 'acoes-pedido');
   const entregas = botao(aguarda ? 'Ver pedido' : 'Ver entregas');
   const correcoes = botao('Correções', 'secundario');
-  entregas.addEventListener('click', () => abrirDetalhe(pedido, entregas));
-  correcoes.addEventListener('click', () => abrirDetalhe(pedido, correcoes, true));
+  entregas.addEventListener('click', () => navegar({ tela: 'detalhe', pedido, origem: entregas, correcoes: false }));
+  correcoes.addEventListener('click', () => navegar({ tela: 'detalhe', pedido, origem: correcoes, correcoes: true }));
   acoes.append(entregas, correcoes);
   const situacao = aguarda ? 'Aguardando confirmação'
     : aguarda === false ? 'Confirmado pelo administrativo' : 'Enviado ao administrativo';
@@ -388,24 +467,19 @@ abrirOffline.addEventListener('click', () => {
   abrirAreaVendedor(perfil, null);
 });
 fecharOffline.addEventListener('click', limparSessao);
-voltarPedidos.addEventListener('click', () => {
-  mostrarTela('pedidos', !origemDetalhe?.isConnected);
-  origemDetalhe?.focus();
-  origemDetalhe = null;
-});
+voltarPedidos.addEventListener('click', voltarNoApp);
 for (const item of document.querySelectorAll<HTMLButtonElement>('button[data-ir]')) {
   item.addEventListener('click', () => {
     switch (item.dataset.ir) {
       case 'novo': rascunhos?.novoPedido(); break;
       case 'inicio': case 'rascunhos':
         rascunhos?.cancelarNavegacao();
-        mostrarTela(item.dataset.ir);
+        navegar({ tela: item.dataset.ir });
         break;
       case 'pedidos':
         rascunhos?.cancelarNavegacao();
         const filtro = item.dataset.filtro;
-        aplicarFiltro(filtro === 'envios' || filtro === 'pendentes' || filtro === 'confirmados' ? filtro : 'todos');
-        mostrarTela('pedidos');
+        navegar({ tela: 'pedidos', filtro: filtro === 'envios' || filtro === 'pendentes' || filtro === 'confirmados' ? filtro : 'todos' });
         if (filtro !== 'envios') void listar();
         break;
     }
