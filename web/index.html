@@ -29,6 +29,7 @@
       <symbol id="i-buscar" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></symbol>
       <symbol id="i-olho" viewBox="0 0 24 24"><path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/></symbol>
       <symbol id="i-seta-curta" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+      <symbol id="i-mapa" viewBox="0 0 24 24"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.5"/></symbol>
     </svg>
     <div id="aviso-ambiente" class="aviso-ambiente" role="note" hidden></div>
     <header id="barra-app" class="barra-app" hidden>
@@ -48,17 +49,17 @@
       <div id="acesso">
         <header class="hero-acesso">
           <img src="__LOGOTIPO__" alt="Casa das Amêndoas" width="320" height="156">
-          <span class="eyebrow">Força de vendas</span>
-          <h1>Pedidos de campo</h1>
-          <p>Vendas externas, reposição de gôndola e atacado</p>
+          <span class="eyebrow">Equipe de campo</span>
+          <h1>Vendas e entregas</h1>
+          <p>Pedidos de campo e rotas da frota própria</p>
         </header>
         <div class="cartao chamada-offline">
           <svg class="icone"><use href="#i-rede"/></svg>
-          <div><strong>Trabalhe sem conexão</strong><p>Monte rascunhos e consulte pedidos salvos no aparelho. Os envios pendentes sincronizam com internet e sessão ativa.</p></div>
+          <div><strong>Vendas sem conexão</strong><p>Monte rascunhos e consulte pedidos salvos no aparelho. Os envios pendentes sincronizam com internet e sessão ativa.</p></div>
         </div>
         <form id="entrar" class="cartao">
-          <h2>Entrar como vendedor</h2>
-          <p>Registre suas vendas e acompanhe as entregas.</p>
+          <h2>Entre na sua conta</h2>
+          <p>Use seu login para acessar as rotinas do seu perfil.</p>
           <label for="login">Login</label>
           <input id="login" autocomplete="username" autocapitalize="none" required maxlength="60" placeholder="Informe seu login">
           <label for="senha">Senha</label>
@@ -78,6 +79,10 @@
           <button id="abrir-offline" class="secundario" type="button">Abrir pedidos no aparelho</button></div>
         </div>
       </div>
+      <nav id="areas-app" class="areas-app" aria-label="Áreas do app" hidden>
+        <button id="area-vendas" type="button" aria-pressed="true"><svg class="icone" aria-hidden="true"><use href="#i-carrinho"/></svg> Vendas</button>
+        <button id="area-entregas" type="button" aria-pressed="false"><svg class="icone" aria-hidden="true"><use href="#i-remessa"/></svg> Entregas</button>
+      </nav>
       <div id="app-campo" hidden>
         <p id="estado-conexao" class="aviso-rede" role="status"></p>
         <p id="estado-fila" class="aviso-rede" role="status"></p>
@@ -138,6 +143,10 @@
         </section>
         <section id="detalhe-pedido" hidden aria-labelledby="titulo-detalhe"></section>
       </div>
+      <section id="app-entregas" aria-label="Entregas" hidden>
+        <div id="painel-entregas" class="tela-pilha"></div>
+        <button id="sair-entregas" class="secundario" type="button">Sair</button>
+      </section>
     </main>
     <nav id="navegacao" class="navegacao" aria-label="Navegação do vendedor" hidden>
       <div>
