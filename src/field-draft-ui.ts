@@ -31,7 +31,7 @@ function precosDo(catalogo: CatalogoRascunho): Precos {
 }
 
 export function iniciarRascunhos(
-  telas: InterfaceRascunhos, api: Simplificada, usuario: Vendedor['usuario'], token: string | null, base: string,
+  telas: InterfaceRascunhos, api: Simplificada, usuario: Vendedor, token: string | null, base: string,
   semSessao: () => void, aoConfirmar: () => void,
 ): {
   encerrar(): void; novoPedido(restaurando?: boolean): void; cancelarNavegacao(): void;

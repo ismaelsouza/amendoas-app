@@ -80,6 +80,48 @@ p, label { font-size: .9rem; }
 main { max-width: var(--limit); margin: auto; padding: 0 var(--inset) 2rem; }
 .com-navegacao main { padding-bottom: calc(6.6rem + env(safe-area-inset-bottom)); }
 .na-area-vendedor main { padding-top: .9rem; }
+.areas-app {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .3rem;
+  margin-bottom: 1rem;
+  padding: .3rem;
+  border-radius: .85rem;
+  background: var(--muted);
+}
+.areas-app button { background: transparent; color: var(--green); border: 1px solid transparent; }
+.areas-app button[aria-pressed="true"] { background: var(--paper); border-color: var(--border); }
+.topo-rotas {
+  display: grid;
+  gap: .3rem;
+  border-left: .24rem solid var(--green);
+  padding: .3rem 0 .3rem .8rem;
+}
+.cartao-rota { display: grid; justify-items: stretch; gap: .7rem; }
+.cartao-rota h2, .destino-rota h2 { font-size: 1.16rem; }
+.abrir-mapa {
+  display: flex;
+  gap: .5rem;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  padding: .5rem;
+  border-radius: .6rem;
+  background: var(--mint);
+  color: var(--dark);
+  font-weight: 800;
+}
+.conferencia-item { display: grid; gap: .6rem; margin: 0; }
+.conferencia-item legend { padding: 0 .32rem; color: var(--dark); font-weight: 800; }
+.conferencia-quantidades { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; }
+.conferencia-quantidades input, .campos-recusa textarea { margin-top: .25rem; }
+.campos-recusa { display: grid; gap: .6rem; }
+.erro-conferencia { color: #8a201d; }
+.erro-conferencia:empty { display: none; }
+.recibo-rota { border-top: .24rem solid var(--green); }
+.item-recibo { display: grid; gap: .25rem; padding-top: .65rem; border-top: 1px solid var(--border); }
+.item-recibo p + p { margin-top: 0; }
+#sair-entregas { margin-top: 1.2rem; }
 .barra-app {
   position: sticky;
   z-index: 3;

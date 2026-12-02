@@ -18,11 +18,11 @@ function ler<S extends v.GenericSchema>(chave: string, schema: S): v.InferOutput
   } catch { return null; }
 }
 
-export function perfilOffline(): Vendedor['usuario'] | null {
+export function perfilOffline(): Vendedor | null {
   return ler(chaveAcesso, perfilSchema);
 }
 
-export function permitirAcessoOffline(perfil: Vendedor['usuario'] | null): void {
+export function permitirAcessoOffline(perfil: Vendedor | null): void {
   const anterior = perfilOffline();
   if (perfil) localStorage.setItem(chaveAcesso, JSON.stringify(perfil));
   else localStorage.removeItem(chaveAcesso);

@@ -5,10 +5,29 @@ const dataIso = v.pipe(v.string(), v.isoTimestamp());
 const txt = v.pipe(v.string(), v.minLength(1), v.maxLength(120));
 const saldo = v.pipe(v.string(), v.regex(/^\d+(\.\d{3})?$/));
 const produto = { apresentacaoId: id, apresentacao: txt, unidade: v.picklist(['pacote', 'caixa', 'kg']) };
+const usuario = { id, nome: txt };
 const sessaoSchema = v.object({
   token: v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{43}$/)),
-  usuario: v.object({ id, nome: txt, perfil: v.literal('vendedor') }),
+  usuario: v.object({ ...usuario, perfil: v.picklist(['vendedor', 'entregador']) }),
+  areas: v.optional(v.object({ vendas: v.boolean(), entregas: v.boolean(), confirmarRecebimento: v.boolean() })),
 });
+const rota = { numero: id, pedidoNumero: id, destino: txt, atribuidaEm: dataIso };
+const planejada = { ...rota, estado: v.literal('planejada'), remessaNumero: v.null() };
+const despachada = { ...rota, estado: v.literal('despachada'), remessaNumero: id };
+const rotasSchema = v.object({ rotas: v.array(v.variant('estado', [v.object(planejada), v.object(despachada)])) });
+const motivo = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(240));
+const quantidade = v.pipe(v.string(), v.regex(/^\d{1,6}(\.\d{1,3})?$/));
+const produtoRota = { ...produto, unidade: v.picklist(['pacote', 'caixa', 'kg', 'unidade']) };
+const linhaRecebimento = { apresentacaoId: id, recebida: quantidade, recusada: quantidade };
+const recebimentoId = v.pipe(v.string(), v.uuid());
+const confirmacaoRecebimento = v.object({ numero: id, recebimentoId });
+const detalheRotaSchema = v.variant('estado', [
+  v.object({ ...planejada, itens: v.array(v.object({ ...produtoRota, pendente: saldo, disponivel: saldo })) }),
+  v.object({ ...despachada, itens: v.array(v.object({ ...produtoRota, despachada: saldo })), recebimento: v.nullable(v.object({
+    numero: id, confirmadoEm: dataIso,
+    itens: v.array(v.object({ ...linhaRecebimento, motivo: v.nullable(motivo), repor: v.boolean() })),
+  })) }),
+]);
 const aguardaConfirmacao = v.exactOptional(v.boolean());
 const paginaSchema = v.object({
   pedidos: v.array(v.object({ numero: id, cliente: txt, fechadoEm: dataIso, aguardaConfirmacao })),
@@ -58,7 +77,14 @@ const acompanhamentoSchema = v.object({
     })),
   })),
 });
-export type Vendedor = v.InferOutput<typeof sessaoSchema>;
+export type SessaoApp = v.InferOutput<typeof sessaoSchema>;
+export type Vendedor = Pick<SessaoApp['usuario'], 'id' | 'nome'> & { perfil: 'vendedor' };
+export type Rota = v.InferOutput<typeof rotasSchema>['rotas'][number];
+export type DetalheRota = v.InferOutput<typeof detalheRotaSchema>;
+export type ConferenciaRemessa = {
+  recebimentoId: string;
+  itens: { apresentacaoId: number; recebida: string; recusada: string; motivo?: string; repor?: boolean }[];
+};
 export type PaginaVendas = v.InferOutput<typeof paginaSchema>;
 export type Acompanhamento = v.InferOutput<typeof acompanhamentoSchema>;
 export type CatalogoCliente = v.InferOutput<typeof catalogoSchema>;
@@ -74,11 +100,11 @@ export type Correcoes = v.InferOutput<typeof correcoesSchema>;
 export type PropostaCorrecao = {
   correcaoId: string; motivo: string; itens: (Pick<Correcoes['itens'][number], 'apresentacaoId' | keyof typeof valorItem>)[];
 };
-type Falha = 'rede' | 'sessao' | 'nao_encontrado' | 'invalido' | 'resposta' | 'servidor' | 'conflito';
+export type Falha = 'rede' | 'sessao' | 'permissao' | 'nao_encontrado' | 'invalido' | 'resposta' | 'servidor' | 'conflito';
 type Resultado<T> = { success: true; data: T } | { success: false; error: Falha };
 type Buscar = (url: string, opcoes: RequestInit) => Promise<Response>;
 type Acoes = {
-  entrar(login: string, senha: string): Promise<Resultado<Vendedor>>;
+  entrar(login: string, senha: string): Promise<Resultado<SessaoApp>>;
   sair(token: string): Promise<Resultado<null>>;
   listar(token: string, cursor?: number): Promise<Resultado<PaginaVendas>>;
   entregas(token: string, numero: number): Promise<Resultado<Acompanhamento>>;
@@ -89,12 +115,15 @@ type Acoes = {
   listarClientes(token: string): Promise<Resultado<{ clientes: ClienteDeCampo[] }>>;
   cadastrarCliente(token: string, dados: NovoClienteCampo): Promise<Resultado<CatalogoCliente>>;
   catalogoGeral(token: string): Promise<Resultado<CatalogoGeral>>;
+  listarRotas(token: string): Promise<Resultado<{ rotas: Rota[] }>>;
+  consultarRota(token: string, numero: number): Promise<Resultado<DetalheRota>>;
+  confirmarRecebimento(token: string, numero: number, envio: ConferenciaRemessa): Promise<Resultado<{ numero: number; recebimentoId: string }>>;
 };
 
 export function criarAcompanhamento(base: string, buscar: Buscar = fetch): Acoes {
   const raiz = base.replace(/\/+$/, '') + '/api/v1';
   async function obter<S extends v.GenericSchema>(
-    caminho: string, schema: S, metodo: string, token?: string, body?: string,
+    caminho: string, schema: S, metodo: string, token?: string, body?: string, erro403: 'sessao' | 'permissao' = 'sessao',
   ): Promise<Resultado<v.InferOutput<S>>> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (token) headers.Authorization = `Bearer ${token}`;
@@ -104,7 +133,8 @@ export function criarAcompanhamento(base: string, buscar: Buscar = fetch): Acoes
     try {
       const r = await buscar(raiz + caminho, { method: metodo, headers, ...(body !== undefined && { body }),
         credentials: 'omit', cache: 'no-store', redirect: 'error', signal: controle.signal });
-      if (r.status === 401 || r.status === 403) return { success: false, error: 'sessao' };
+      if (r.status === 401) return { success: false, error: 'sessao' };
+      if (r.status === 403) return { success: false, error: erro403 };
       if (r.status === 404) return { success: false, error: 'nao_encontrado' };
       if (r.status === 400 || r.status === 422) return { success: false, error: 'invalido' };
       if (r.status === 409) return { success: false, error: 'conflito' };
@@ -143,5 +173,17 @@ export function criarAcompanhamento(base: string, buscar: Buscar = fetch): Acoes
     listarClientes: (token) => obter('/cadastros/campo/clientes', clientesDeCampoSchema, 'GET', token),
     cadastrarCliente: (token, dados) => obter('/cadastros/campo/cliente', catalogoSchema, 'POST', token, JSON.stringify(dados)),
     catalogoGeral: (token) => obter('/cadastros/campo/catalogo', catalogoGeralSchema, 'GET', token),
+    listarRotas: (token) => obter('/entregador/rotas', rotasSchema, 'GET', token, undefined, 'permissao'),
+    consultarRota: async (token, numero) => {
+      if (!v.is(id, numero)) return { success: false, error: 'invalido' };
+      const r = await obter(`/entregador/rotas/${numero}`, detalheRotaSchema, 'GET', token, undefined, 'permissao');
+      return r.success && r.data.numero !== numero ? { success: false, error: 'resposta' } : r;
+    },
+    confirmarRecebimento: async (token, numero, envio) => {
+      if (!v.is(id, numero)) return { success: false, error: 'invalido' };
+      const r = await obter(`/entregador/rotas/${numero}/recebimento`, confirmacaoRecebimento,
+        'POST', token, JSON.stringify(envio), 'permissao');
+      return r.success && r.data.recebimentoId !== envio.recebimentoId ? { success: false, error: 'resposta' } : r;
+    },
   };
 }

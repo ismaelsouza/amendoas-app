@@ -1,9 +1,10 @@
 import { criarAcompanhamento } from './tracking.js';
-import type { Acompanhamento, PaginaVendas, Vendedor } from './tracking.js';
+import type { Acompanhamento, Falha, PaginaVendas, SessaoApp, Vendedor } from './tracking.js';
 import { iniciarRascunhos } from './field-draft-ui.js';
 import { controlesDeCorrecao } from './corrections-ui.js';
 import { perfilOffline, permitirAcessoOffline } from './browser-drafts.js';
 import { botao, icone, texto } from './field-ui.js';
+import { iniciarEntregas } from './delivery-ui.js';
 
 function porId<T extends HTMLElement>(id: string, tipo: { new(): T }): T {
   const elemento = document.getElementById(id);
@@ -21,6 +22,12 @@ const retomada = porId('retomada-offline', HTMLElement);
 const abrirOffline = porId('abrir-offline', HTMLButtonElement);
 const fecharOffline = porId('fechar-offline', HTMLButtonElement);
 const appCampo = porId('app-campo', HTMLElement);
+const appEntregas = porId('app-entregas', HTMLElement);
+const painelEntregas = porId('painel-entregas', HTMLElement);
+const areas = porId('areas-app', HTMLElement);
+const areaVendas = porId('area-vendas', HTMLButtonElement);
+const areaEntregas = porId('area-entregas', HTMLButtonElement);
+const sairEntregas = porId('sair-entregas', HTMLButtonElement);
 const barraApp = porId('barra-app', HTMLElement);
 const telaAtual = porId('tela-atual', HTMLElement);
 const navegacao = porId('navegacao', HTMLElement);
@@ -59,6 +66,7 @@ const pedidosOnline = porId('pedidos-online', HTMLElement);
 const filtros = document.querySelectorAll<HTMLButtonElement>('button[data-filtro-pedidos]');
 const base = location.origin + '/api-amendoas-adm';
 const api = criarAcompanhamento(base);
+const apkEmbarcado = document.documentElement.hasAttribute('data-android-embarcado');
 const instalacaoSegura = location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost';
 const avisoAmbiente = porId('aviso-ambiente', HTMLElement);
 const host = location.hostname;
@@ -85,27 +93,34 @@ const modalidades: Record<Acompanhamento['remessas'][number]['modalidade'], stri
 const erros = {
   rede: 'Não foi possível conectar. Confira a rede e tente novamente.',
   sessao: 'Login inválido ou sessão encerrada. Entre de novo.',
+  permissao: 'Seu perfil não tem acesso a esta operação.',
   nao_encontrado: 'Pedido não encontrado.',
   invalido: 'Confira os dados informados.',
   resposta: 'O administrativo retornou dados inesperados.',
   servidor: 'O administrativo não pôde concluir a consulta.',
   conflito: 'O pedido mudou. Atualize a consulta.',
-};
-type Falha = keyof typeof erros;
+} satisfies Record<Falha, string>;
 type Filtro = 'todos' | 'envios' | 'pendentes' | 'confirmados';
 type PedidoEnviado = PaginaVendas['pedidos'][number];
 type Destino =
   | { tela: 'inicio' | 'rascunhos' }
   | { tela: 'novo'; vendaId: string | undefined }
   | { tela: 'pedidos'; filtro: Filtro }
-  | { tela: 'detalhe'; pedido: PedidoEnviado; origem: HTMLElement; correcoes: boolean };
+  | { tela: 'detalhe'; pedido: PedidoEnviado; origem: HTMLElement; correcoes: boolean }
+  | { tela: 'rotas' }
+  | { tela: 'rota'; numero: number };
 type Historico = { amendoas: string; posicao: number };
-let sessao: Vendedor | null = null;
+let sessao: SessaoApp | null = null;
 let cursor: number | null = null;
 let listagem = 0;
 let rascunhos: ReturnType<typeof iniciarRascunhos> | undefined;
+let entregas: ReturnType<typeof iniciarEntregas> | undefined;
 let filtroAtual: Filtro = 'todos';
 let navegacaoLocal: { id: string; posicao: number; destinos: Destino[] } | null = null;
+
+function podeAcessarVendas(atual: SessaoApp): boolean {
+  return atual.areas?.vendas ?? atual.usuario.perfil === 'vendedor';
+}
 
 function entradaDoApp(estado: unknown): Historico | null {
   if (!navegacaoLocal || typeof estado !== 'object' || !estado || !('amendoas' in estado) || !('posicao' in estado)
@@ -120,6 +135,7 @@ function navegar(destino: Destino) {
   const anterior = local.destinos[local.posicao];
   if (anterior?.tela === destino.tela
     && (destino.tela !== 'novo' || (anterior.tela === 'novo' && anterior.vendaId === destino.vendaId))
+    && (destino.tela !== 'rota' || (anterior.tela === 'rota' && anterior.numero === destino.numero))
     && destino.tela !== 'detalhe') {
     local.destinos[local.posicao] = destino;
   } else {
@@ -131,6 +147,19 @@ function navegar(destino: Destino) {
 }
 
 function renderizarDestino(destino: Destino, voltarDe?: Destino) {
+  if (destino.tela === 'rotas' || destino.tela === 'rota') {
+    appCampo.hidden = navegacao.hidden = true;
+    appEntregas.hidden = false;
+    voltarPedidos.hidden = destino.tela !== 'rota';
+    voltarPedidos.setAttribute('aria-label', 'Voltar para Minhas rotas');
+    areaVendas.setAttribute('aria-pressed', 'false');
+    areaEntregas.setAttribute('aria-pressed', 'true');
+    telaAtual.textContent = destino.tela === 'rotas' ? 'Entregas' : 'Detalhes da rota';
+    document.body.classList.remove('com-navegacao');
+    window.scrollTo(0, 0);
+    entregas?.mostrar(destino.tela === 'rota' ? destino.numero : null);
+    return;
+  }
   if (destino.tela === 'detalhe') {
     mostrarDetalhe(destino.pedido, destino.correcoes);
     return;
@@ -207,6 +236,11 @@ function mostrarConexao() {
 }
 
 function mostrarTela(tela: Tela, focar = true) {
+  appCampo.hidden = false;
+  if (!appEntregas.hidden) entregas?.limpar();
+  appEntregas.hidden = true;
+  areaVendas.setAttribute('aria-pressed', 'true');
+  areaEntregas.setAttribute('aria-pressed', 'false');
   const destino = telas[tela];
   const mudou = destino.hidden;
   for (const bloco of Object.values(telas)) bloco.hidden = bloco !== destino;
@@ -214,6 +248,7 @@ function mostrarTela(tela: Tela, focar = true) {
   telaAtual.textContent = rotulos[tela];
   estadoFila.hidden = tela !== 'inicio' && tela !== 'pedidos';
   voltarPedidos.hidden = tela !== 'detalhe';
+  voltarPedidos.setAttribute('aria-label', 'Voltar para Meus pedidos');
   navegacao.hidden = tela === 'detalhe';
   document.body.classList.toggle('com-navegacao', !navegacao.hidden);
   for (const botao of botoesNav) {
@@ -227,11 +262,13 @@ function mostrarTela(tela: Tela, focar = true) {
 function limparSessao() {
   rascunhos?.encerrar();
   rascunhos = undefined;
+  entregas?.limpar();
+  entregas = undefined;
   sessao = null;
   cursor = null;
   navegacaoLocal = null;
   history.replaceState(null, '');
-  appCampo.hidden = barraApp.hidden = navegacao.hidden = true;
+  appCampo.hidden = appEntregas.hidden = areas.hidden = barraApp.hidden = navegacao.hidden = true;
   acesso.hidden = false;
   document.body.classList.remove('com-navegacao', 'na-area-vendedor');
   for (const tela of Object.values(telas)) tela.hidden = true;
@@ -248,7 +285,7 @@ function falha(codigo: Falha) {
   erro.textContent = erros[codigo];
 }
 
-function abrirAreaVendedor(usuario: Vendedor['usuario'], token: string | null) {
+function iniciarVendas(usuario: Vendedor, token: string | null) {
   try {
     rascunhos = iniciarRascunhos({
       editor: telas.novo,
@@ -264,7 +301,7 @@ function abrirAreaVendedor(usuario: Vendedor['usuario'], token: string | null) {
       statusFila: estadoFila,
       abrirEditor: (vendaId) => navegar({ tela: 'novo', vendaId }),
       sairDoEditor: () => navegar({ tela: 'rascunhos' }),
-      aoEnviar: () => navegar({ tela: 'pedidos', filtro: 'todos' }),
+      aoEnviar: () => { if (appEntregas.hidden) navegar({ tela: 'pedidos', filtro: 'todos' }); },
     }, api, usuario, token, base, () => falha('sessao'), () => void listar());
   } catch {
     erro.textContent = 'Rascunhos indisponíveis neste navegador.';
@@ -273,15 +310,19 @@ function abrirAreaVendedor(usuario: Vendedor['usuario'], token: string | null) {
   nome.textContent = usuario.nome;
   fecharOffline.hidden = Boolean(token);
   sair.hidden = atualizar.hidden = !token;
-  acesso.hidden = true;
-  appCampo.hidden = barraApp.hidden = false;
-  document.body.classList.add('na-area-vendedor');
   aplicarFiltro('todos');
-  mostrarConexao();
-  navegacaoLocal = { id: crypto.randomUUID(), posicao: 0, destinos: [{ tela: 'inicio' }] };
-  history.replaceState({ amendoas: navegacaoLocal.id, posicao: 0 } satisfies Historico, '');
-  mostrarTela('inicio');
   if (token) void listar();
+}
+
+function abrirApp(destino: Destino, alternarAreas = false) {
+  acesso.hidden = true;
+  barraApp.hidden = false;
+  areas.hidden = !alternarAreas;
+  document.body.classList.add('na-area-vendedor');
+  mostrarConexao();
+  navegacaoLocal = { id: crypto.randomUUID(), posicao: 0, destinos: [destino] };
+  history.replaceState({ amendoas: navegacaoLocal.id, posicao: 0 } satisfies Historico, '');
+  renderizarDestino(destino);
 }
 
 function qtd(valor: string, unidade: Acompanhamento['itens'][number]['unidade']): string {
@@ -409,7 +450,7 @@ function vendaCard(pedido: PedidoEnviado) {
 
 async function listar(continuar = false) {
   const atual = sessao;
-  if (!atual || !navigator.onLine || (continuar && cursor === null)) return;
+  if (!atual || !podeAcessarVendas(atual) || !navigator.onLine || (continuar && cursor === null)) return;
   const consulta = ++listagem;
   mais.disabled = atualizar.disabled = true;
   status.textContent = 'Consultando pedidos…';
@@ -452,19 +493,42 @@ form.addEventListener('submit', async (evento) => {
   entrar.disabled = false;
   entrar.textContent = 'Entrar';
   if (!r.success) { falha(r.error); return; }
+  const vendas = podeAcessarVendas(r.data);
+  const podeVerEntregas = !apkEmbarcado && (r.data.areas?.entregas ?? r.data.usuario.perfil === 'entregador');
+  if (!vendas && !podeVerEntregas) {
+    erro.textContent = erros.permissao;
+    void api.sair(r.data.token);
+    return;
+  }
   sessao = r.data;
+  // Grave apenas os dados usados pelo acesso local de Vendas.
+  const { id, nome } = r.data.usuario;
+  const vendedor: Vendedor = { id, nome, perfil: 'vendedor' };
   try {
-    permitirAcessoOffline(permitirOffline.checked ? r.data.usuario : null);
+    permitirAcessoOffline(vendas && permitirOffline.checked ? vendedor : null);
   } catch {
     erro.textContent = 'O navegador não conseguiu salvar a preferência de acesso offline.';
   }
-  abrirAreaVendedor(r.data.usuario, r.data.token);
+  if (podeVerEntregas) {
+    entregas = iniciarEntregas({
+      painel: painelEntregas, api, token: r.data.token,
+      podeConfirmar: r.data.areas?.confirmarRecebimento ?? true,
+      abrirRota: (numero) => navegar({ tela: 'rota', numero }),
+      semSessao: () => {
+        limparSessao();
+        erro.textContent = 'Sua sessão terminou. Entre de novo.';
+      },
+    });
+  }
+  if (vendas) iniciarVendas(vendedor, r.data.token);
+  abrirApp(vendas ? { tela: 'inicio' } : { tela: 'rotas' }, vendas && podeVerEntregas);
 });
 abrirOffline.addEventListener('click', () => {
   const perfil = perfilOffline();
   if (!perfil || sessao || entrar.disabled) return;
   erro.textContent = '';
-  abrirAreaVendedor(perfil, null);
+  iniciarVendas(perfil, null);
+  abrirApp({ tela: 'inicio' });
 });
 fecharOffline.addEventListener('click', limparSessao);
 voltarPedidos.addEventListener('click', voltarNoApp);
@@ -493,7 +557,13 @@ for (const item of filtros) {
 }
 mais.addEventListener('click', () => void listar(true));
 atualizar.addEventListener('click', () => void listar());
-sair.addEventListener('click', () => {
+areaVendas.addEventListener('click', () => { if (appCampo.hidden) navegar({ tela: 'inicio' }); });
+areaEntregas.addEventListener('click', () => {
+  if (!appEntregas.hidden) return;
+  rascunhos?.cancelarNavegacao();
+  navegar({ tela: 'rotas' });
+});
+function sairDaConta() {
   const antes = sessao;
   erro.textContent = '';
   try { permitirAcessoOffline(null); }
@@ -501,15 +571,23 @@ sair.addEventListener('click', () => {
   permitirOffline.checked = false;
   limparSessao();
   if (antes) void api.sair(antes.token);
-});
-window.addEventListener('online', () => { mostrarConexao(); void listar(); });
-window.addEventListener('offline', mostrarConexao);
+}
+sair.addEventListener('click', sairDaConta);
+sairEntregas.addEventListener('click', sairDaConta);
+function mudouConexao() {
+  mostrarConexao();
+  const atual = navegacaoLocal?.destinos[navegacaoLocal.posicao];
+  if (atual?.tela === 'rotas' || atual?.tela === 'rota') entregas?.mostrar(atual.tela === 'rota' ? atual.numero : null, false);
+  if (navigator.onLine) void listar();
+}
+window.addEventListener('online', mudouConexao);
+window.addEventListener('offline', mudouConexao);
 if (!instalacaoSegura) {
   entrar.disabled = true;
   erro.textContent = 'Abra o aplicativo por HTTPS antes de informar sua senha.';
 } else {
   retomada.hidden = !perfilOffline();
-  if (!document.documentElement.hasAttribute('data-android-embarcado') && 'serviceWorker' in navigator) {
+  if (!apkEmbarcado && 'serviceWorker' in navigator) {
     void navigator.serviceWorker.register('./sw.js').catch(() => {
       porId('aviso-offline', HTMLElement).textContent = 'O navegador não preparou a abertura sem internet.';
     });
