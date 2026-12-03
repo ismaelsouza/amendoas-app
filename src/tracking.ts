@@ -1,10 +1,11 @@
 import * as v from 'valibot';
+import { unidadesDeVenda } from './sale-draft.js';
 
 const id = v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(4_294_967_295));
 const dataIso = v.pipe(v.string(), v.isoTimestamp());
 const txt = v.pipe(v.string(), v.minLength(1), v.maxLength(120));
 const saldo = v.pipe(v.string(), v.regex(/^\d+(\.\d{3})?$/));
-const produto = { apresentacaoId: id, apresentacao: txt, unidade: v.picklist(['pacote', 'caixa', 'kg']) };
+const produto = { apresentacaoId: id, apresentacao: txt, unidade: v.picklist(unidadesDeVenda) };
 const usuario = { id, nome: txt };
 const sessaoSchema = v.object({
   token: v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{43}$/)),
@@ -17,13 +18,12 @@ const despachada = { ...rota, estado: v.literal('despachada'), remessaNumero: id
 const rotasSchema = v.object({ rotas: v.array(v.variant('estado', [v.object(planejada), v.object(despachada)])) });
 const motivo = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(240));
 const quantidade = v.pipe(v.string(), v.regex(/^\d{1,6}(\.\d{1,3})?$/));
-const produtoRota = { ...produto, unidade: v.picklist(['pacote', 'caixa', 'kg', 'unidade']) };
 const linhaRecebimento = { apresentacaoId: id, recebida: quantidade, recusada: quantidade };
 const recebimentoId = v.pipe(v.string(), v.uuid());
 const confirmacaoRecebimento = v.object({ numero: id, recebimentoId });
 const detalheRotaSchema = v.variant('estado', [
-  v.object({ ...planejada, itens: v.array(v.object({ ...produtoRota, pendente: saldo, disponivel: saldo })) }),
-  v.object({ ...despachada, itens: v.array(v.object({ ...produtoRota, despachada: saldo })), recebimento: v.nullable(v.object({
+  v.object({ ...planejada, itens: v.array(v.object({ ...produto, pendente: saldo, disponivel: saldo })) }),
+  v.object({ ...despachada, itens: v.array(v.object({ ...produto, despachada: saldo })), recebimento: v.nullable(v.object({
     numero: id, confirmadoEm: dataIso,
     itens: v.array(v.object({ ...linhaRecebimento, motivo: v.nullable(motivo), repor: v.boolean() })),
   })) }),
@@ -111,7 +111,7 @@ type Acoes = {
   correcoes(token: string, numero: number): Promise<Resultado<Correcoes>>;
   solicitarCorrecao(token: string, numero: number, proposta: PropostaCorrecao): Promise<Resultado<{ numero: number }>>;
   consultarCliente(token: string, cnpj: string): Promise<Resultado<CatalogoCliente>>;
-  consultarPrecosDoCliente(token: string, clienteId: number): Promise<Resultado<CatalogoCliente>>;
+  consultarPrecosDoCliente(token: string, clienteId: number, sinal?: AbortSignal): Promise<Resultado<CatalogoCliente>>;
   listarClientes(token: string): Promise<Resultado<{ clientes: ClienteDeCampo[] }>>;
   cadastrarCliente(token: string, dados: NovoClienteCampo): Promise<Resultado<CatalogoCliente>>;
   catalogoGeral(token: string): Promise<Resultado<CatalogoGeral>>;
@@ -124,12 +124,16 @@ export function criarAcompanhamento(base: string, buscar: Buscar = fetch): Acoes
   const raiz = base.replace(/\/+$/, '') + '/api/v1';
   async function obter<S extends v.GenericSchema>(
     caminho: string, schema: S, metodo: string, token?: string, body?: string, erro403: 'sessao' | 'permissao' = 'sessao',
+    sinal?: AbortSignal,
   ): Promise<Resultado<v.InferOutput<S>>> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (token) headers.Authorization = `Bearer ${token}`;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     const controle = new AbortController();
-    const limite = setTimeout(() => controle.abort(), 10_000);
+    const abortar = () => controle.abort();
+    if (sinal?.aborted) return { success: false, error: 'rede' };
+    sinal?.addEventListener('abort', abortar, { once: true });
+    const limite = setTimeout(abortar, 10_000);
     try {
       const r = await buscar(raiz + caminho, { method: metodo, headers, ...(body !== undefined && { body }),
         credentials: 'omit', cache: 'no-store', redirect: 'error', signal: controle.signal });
@@ -142,7 +146,10 @@ export function criarAcompanhamento(base: string, buscar: Buscar = fetch): Acoes
       const dados = v.safeParse(schema, r.status === 204 ? null : await r.json().catch(() => undefined));
       return dados.success ? { success: true, data: dados.output } : { success: false, error: 'resposta' };
     } catch { return { success: false, error: 'rede' }; }
-    finally { clearTimeout(limite); }
+    finally {
+      clearTimeout(limite);
+      sinal?.removeEventListener('abort', abortar);
+    }
   }
   return {
     entrar: (login, senha) => obter('/sessao/app', sessaoSchema, 'POST', undefined, JSON.stringify({ login, senha })),
@@ -165,9 +172,9 @@ export function criarAcompanhamento(base: string, buscar: Buscar = fetch): Acoes
       ? Promise.resolve({ success: false, error: 'resposta' })
       : obter(`/pedidos/campo/${numero}/correcoes`, confirmacaoCorrecaoSchema, 'POST', token, JSON.stringify(proposta)),
     consultarCliente: (token, cnpj) => obter('/cadastros/campo/cliente?' + new URLSearchParams({ cnpj }), catalogoSchema, 'GET', token),
-    consultarPrecosDoCliente: async (token, clienteId) => {
+    consultarPrecosDoCliente: async (token, clienteId, sinal) => {
       if (!v.is(id, clienteId)) return { success: false, error: 'invalido' };
-      const r = await obter(`/cadastros/campo/cliente?id=${clienteId}`, catalogoSchema, 'GET', token);
+      const r = await obter(`/cadastros/campo/cliente?id=${clienteId}`, catalogoSchema, 'GET', token, undefined, 'sessao', sinal);
       return r.success && r.data.cliente.id !== clienteId ? { success: false, error: 'resposta' } : r;
     },
     listarClientes: (token) => obter('/cadastros/campo/clientes', clientesDeCampoSchema, 'GET', token),

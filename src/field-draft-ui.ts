@@ -8,10 +8,13 @@ import type { CatalogoCliente, ClienteDeCampo, Vendedor, criarAcompanhamento } f
 import { formularioNovoCliente } from './field-customer-ui.js';
 import { montarBuscaCliente } from './field-client-search-ui.js';
 import { botao, icone, texto } from './field-ui.js';
+import { acompanharCotacao } from './cotacao-online.js';
+import type { EstadoCotacao } from './cotacao-online.js';
 
 type Simplificada = Pick<ReturnType<typeof criarAcompanhamento>,
   'consultarCliente' | 'consultarPrecosDoCliente' | 'listarClientes' | 'catalogoGeral' | 'cadastrarCliente'>;
 type CatalogoRascunho = Omit<CatalogoCliente, 'cliente'> & Pick<DadosRascunho, 'cliente'>;
+type Apresentacao = CatalogoRascunho['apresentacoes'][number];
 type ClienteVinculado = CatalogoCliente['cliente'];
 type InterfaceRascunhos = {
   editor: HTMLElement; previaRascunhos: HTMLElement; previaPendentes: HTMLElement;
@@ -19,8 +22,16 @@ type InterfaceRascunhos = {
   totalRascunhos: HTMLElement; totalPendentes: HTMLElement;
   sincronizar: HTMLButtonElement; tentar: HTMLButtonElement; statusFila: HTMLElement;
   abrirEditor(vendaId?: string): void; sairDoEditor(): void; aoEnviar(): void;
+  entrarParaRetomar(vendaId: string): void;
 };
 const avisoSemPrecos = 'Conecte-se e consulte os preços deste cliente antes de enviar.';
+const mensagensCotacao: Record<EstadoCotacao, string> = {
+  offline: 'Sem internet. O rascunho continua salvo no aparelho.',
+  consultando: 'Conferindo os preços com o administrativo…',
+  validada: '',
+  indisponivel: 'Não foi possível consultar os preços. O envio aguarda o administrativo voltar.',
+  cadastro: 'Não foi possível confirmar este cadastro. Confira o cliente antes de enviar.',
+};
 
 function precosDo(catalogo: CatalogoRascunho): Precos {
   if (catalogo.cliente.id === null) return { padrao: {}, cliente: {} };
@@ -36,6 +47,7 @@ export function iniciarRascunhos(
 ): {
   encerrar(): void; novoPedido(restaurando?: boolean): void; cancelarNavegacao(): void;
   abrirRascunho(vendaId: string): Promise<'indisponivel' | void>;
+  mudouConexao(): void; ocultarEditor(): void;
 } {
   const encerrar = new AbortController();
   const locais = new PedidosOffline({
@@ -47,6 +59,8 @@ export function iniciarRascunhos(
   let repetir = false;
   let navegacao = 0;
   let editandoId = '';
+  let cotacaoEditor: ReturnType<typeof acompanharCotacao> | undefined;
+  let conferirEditor: (() => void) | undefined;
   let geral = lerCatalogoGeral(usuario.id);
   const moeda = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
   const datas = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Belem' });
@@ -86,13 +100,21 @@ export function iniciarRascunhos(
     texto('p', 'Busque o supermercado para consultar as condições da venda.', 'texto-secundario'), buscaClientes.elemento, caixaNovo);
   caixa.replaceChildren(escolhaCliente, estado, area);
 
+  function ocultarEditor() {
+    cotacaoEditor?.encerrar();
+    cotacaoEditor = undefined;
+    conferirEditor = undefined;
+  }
+
   function mostrarEscolha() {
+    ocultarEditor();
     escolhaCliente.hidden = false;
     area.replaceChildren();
     telas.abrirEditor();
   }
 
   function mostrarEdicao(...conteudo: HTMLElement[]) {
+    ocultarEditor();
     escolhaCliente.hidden = true;
     area.replaceChildren(...conteudo);
     telas.abrirEditor(editandoId || undefined);
@@ -128,18 +150,8 @@ export function iniciarRascunhos(
         else estado.textContent = 'O catálogo ainda não está salvo. Conecte-se e abra o rascunho novamente.';
         return;
       }
-      let cotacao = lerCotacao(usuario.id, atual.vendaId, cliente.id);
-      let bloqueado = false;
-      if (token && navigator.onLine) {
-        estado.textContent = 'Conferindo os preços do rascunho…';
-        const r = await api.consultarPrecosDoCliente(token, cliente.id);
-        if (!atualizando()) return;
-        if (!r.success && r.error === 'sessao') { semSessao(); return; }
-        if (r.success) cotacao = guardarCotacao(usuario.id, atual.vendaId, r.data);
-        else bloqueado = r.error !== 'rede';
-        estado.textContent = bloqueado ? 'Não foi possível confirmar o cadastro e os preços. Confira o cliente antes de enviar.' : '';
-      }
-      if (cotacao) editar(atual.vendaId, cotacao.atual, atual.itens, { anterior: cotacao.anterior, bloqueado });
+      const cotacao = lerCotacao(usuario.id, atual.vendaId, cliente.id);
+      if (cotacao) editar(atual.vendaId, cotacao.atual, atual.itens, { anterior: cotacao.anterior });
       else editarSemCotacao(atual);
     } catch { erroLocal(); }
   }
@@ -240,18 +252,20 @@ export function iniciarRascunhos(
 
   function editar(
     identificador: string, catalogo: CatalogoRascunho, itensSalvos: readonly ItemRascunho[],
-    { anterior = null, bloqueado = false, precosPendentes = false }: {
-      anterior?: CatalogoCliente | null; bloqueado?: boolean; precosPendentes?: boolean;
+    { anterior = null, precosPendentes = false }: {
+      anterior?: CatalogoCliente | null; precosPendentes?: boolean;
     } = {},
   ) {
     editandoId = identificador;
-    const vinculado = catalogo.cliente.id !== null;
-    const precos = precosPendentes ? { padrao: {}, cliente: {} } : precosDo(catalogo);
-    const precosAnteriores = anterior && precosDo(anterior);
-    const conhecidos = new Set(catalogo.apresentacoes.map((a) => a.id));
-    const outros = itensSalvos.filter((item) => !conhecidos.has(item.apresentacaoId));
+    const clienteId = catalogo.cliente.id;
+    const vinculado = clienteId !== null;
+    let temCotacao = vinculado && !precosPendentes;
+    let validacao: EstadoCotacao = navigator.onLine ? 'consultando' : 'offline';
+    let precos = temCotacao ? precosDo(catalogo) : { padrao: {}, cliente: {} };
+    let precosAnteriores = anterior && precosDo(anterior);
     const controles = new Map<number, {
-      campo: HTMLInputElement; subtotal: HTMLElement; mudanca: HTMLElement; remover: HTMLButtonElement; nome: string;
+      campo: HTMLInputElement; subtotal: HTMLElement; mudanca: HTMLElement; remover: HTMLButtonElement;
+      card: HTMLElement; apresentacao: Apresentacao; atualizar(atual: Apresentacao | null): void;
     }>();
     const produtos = document.createElement('fieldset');
     produtos.className = 'itens-rascunho';
@@ -295,6 +309,11 @@ export function iniciarRascunhos(
     const gravacao = document.createElement('p');
     gravacao.className = 'gravacao';
     gravacao.setAttribute('role', 'status');
+    const avisoCotacao = texto('p', '', 'aviso-rede');
+    avisoCotacao.setAttribute('role', 'status');
+    const consultar = botao('Consultar preços', 'secundario');
+    const entrar = botao('Entrar para retomar o rascunho', 'secundario');
+    entrar.addEventListener('click', () => telas.entrarParaRetomar(identificador));
     const enviar = botao('Enviar pedido');
     const totalNaBarra = texto('span', '');
     totalNaBarra.setAttribute('aria-hidden', 'true');
@@ -314,22 +333,22 @@ export function iniciarRascunhos(
     let gravacoes = 0;
     let fechando = false;
     let falhou = false;
-    for (const a of catalogo.apresentacoes) {
+    function adicionarApresentacao(a: Apresentacao, valor: string, disponivel = true) {
+      let unidade = a.unidade;
       const card = texto('article', '', 'item-rascunho');
       const cabecalho = texto('div', '', 'item-identificacao');
       const identificacao = document.createElement('div');
-      const tipo = a.precoNegociadoCentavos === null ? 'Preço padrão' : 'Preço negociado';
-      identificacao.append(texto('h3', a.apresentacao), texto('small', a.unidade, 'selo'));
-      if (vinculado && !precosPendentes) identificacao.append(texto('small', tipo,
-        a.precoNegociadoCentavos === null ? 'selo' : 'selo confirmado'));
+      const nome = texto('h3', a.apresentacao);
+      const embalagem = texto('small', a.unidade, 'selo');
+      const tipo = texto('small', '', 'selo');
+      identificacao.append(nome, embalagem, tipo);
       cabecalho.append(icone('caixa', 'icone item-icone'), identificacao);
 
       const quantidade = document.createElement('input');
       quantidade.id = `quantidade-${a.id}`;
-      quantidade.inputMode = a.unidade === 'kg' ? 'decimal' : 'numeric';
       quantidade.maxLength = 10;
       quantidade.placeholder = '0';
-      quantidade.value = itensSalvos.find((item) => item.apresentacaoId === a.id)?.quantidade ?? '';
+      quantidade.value = valor;
       const rotulo = texto('label', `${a.apresentacao} (${a.unidade})`, 'apenas-leitor');
       rotulo.htmlFor = quantidade.id;
       const medidor = texto('div', '', 'medidor');
@@ -351,9 +370,9 @@ export function iniciarRascunhos(
       aumentar.setAttribute('aria-label', `Aumentar quantidade de ${a.apresentacao}`);
       const ajustar = (passo: number) => {
         const valor = quantidade.value.replace(',', '.');
-        const formato = a.unidade === 'kg' ? /^\d{1,6}(\.\d{1,3})?$/ : /^\d{1,6}$/;
+        const formato = unidade === 'kg' ? /^\d{1,6}(\.\d{1,3})?$/ : /^\d{1,6}$/;
         if (valor && !formato.test(valor)) { quantidade.focus(); return; }
-        const escala = a.unidade === 'kg' ? 1000 : 1;
+        const escala = unidade === 'kg' ? 1000 : 1;
         const proximo = Math.round(Number(valor) * escala) + passo * escala;
         if (proximo >= 1e6 * escala || (!valor && proximo <= 0)) return;
         quantidade.value = proximo <= 0 ? '' : String(proximo / escala).replace('.', ',');
@@ -364,14 +383,46 @@ export function iniciarRascunhos(
       medidor.append(diminuir, rotulo, quantidade, aumentar);
 
       const valores = texto('div', '', 'item-valores');
-      const preco = `${moeda.format((a.precoNegociadoCentavos ?? a.precoPadraoCentavos) / 100)} por ${a.unidade}`;
-      if (vinculado && !precosPendentes) valores.append(texto('small', preco));
+      const preco = texto('small', '');
       const subtotal = document.createElement('output');
       const mudanca = texto('small', '', 'mudanca-preco');
-      valores.append(subtotal);
+      valores.append(preco, subtotal);
       card.append(cabecalho, mudanca, valores, medidor);
       (quantidade.value ? selecionados : disponiveis).append(card);
-      controles.set(a.id, { campo: quantidade, subtotal, mudanca, remover, nome: a.apresentacao });
+      const controle = { campo: quantidade, subtotal, mudanca, remover, card, apresentacao: a, atualizar };
+      controles.set(a.id, controle);
+      atualizar(disponivel ? a : null);
+
+      function atualizar(atual: Apresentacao | null) {
+        const apresentacao = atual ?? controle.apresentacao;
+        controle.apresentacao = apresentacao;
+        unidade = apresentacao.unidade;
+        nome.textContent = apresentacao.apresentacao;
+        embalagem.textContent = unidade;
+        quantidade.inputMode = unidade === 'kg' ? 'decimal' : 'numeric';
+        rotulo.textContent = `${apresentacao.apresentacao} (${unidade})`;
+        remover.setAttribute('aria-label', `Remover ${apresentacao.apresentacao} do pedido`);
+        diminuir.disabled = aumentar.disabled = quantidade.disabled = !atual;
+        const negociado = apresentacao.precoNegociadoCentavos !== null;
+        tipo.hidden = !atual || !temCotacao;
+        tipo.className = negociado ? 'selo confirmado' : 'selo';
+        tipo.textContent = negociado ? 'Preço negociado' : 'Preço padrão';
+        preco.hidden = Boolean(atual) && !temCotacao;
+        preco.textContent = atual
+          ? `${moeda.format((atual.precoNegociadoCentavos ?? atual.precoPadraoCentavos) / 100)} por ${unidade}`
+          : 'Apresentação indisponível. Remova o item para enviar.';
+      }
+    }
+
+    for (const a of catalogo.apresentacoes) {
+      adicionarApresentacao(a, itensSalvos.find((item) => item.apresentacaoId === a.id)?.quantidade ?? '');
+    }
+    for (const item of itensSalvos) {
+      if (controles.has(item.apresentacaoId)) continue;
+      adicionarApresentacao({
+        id: item.apresentacaoId, apresentacao: `Apresentação nº ${item.apresentacaoId}`, unidade: item.unidade,
+        precoPadraoCentavos: 0, precoNegociadoCentavos: null,
+      }, item.quantidade, false);
     }
     catalogoRestante.hidden = !disponiveis.childElementCount;
     catalogoRestante.addEventListener('toggle', () => {
@@ -382,17 +433,21 @@ export function iniciarRascunhos(
       catalogoRestante.hidden = !disponiveis.childElementCount;
     });
 
-    function conferir(): ItemRascunho[] {
-      const itens = [...outros, ...catalogo.apresentacoes.flatMap(({ id, unidade }) => {
-        const quantidade = controles.get(id)?.campo.value.trim();
+    function itensDoEditor(): ItemRascunho[] {
+      return [...controles.values()].flatMap(({ campo, apresentacao: { id, unidade } }) => {
+        const quantidade = campo.value.trim();
         return quantidade ? [{ apresentacaoId: id, unidade, quantidade }] : [];
-      })];
+      });
+    }
+
+    function conferir() {
+      const itens = itensDoEditor();
       const resultado = conferirRascunho(itens, precos);
       const alteracoes = precosAnteriores ? compararPrecosDoRascunho(itens, precosAnteriores, precos) : [];
       for (const [id, { subtotal, mudanca, remover }] of controles) {
         const item = resultado.itens.find((linha) => linha.apresentacaoId === id);
         remover.hidden = !item;
-        subtotal.textContent = !item || !vinculado || precosPendentes ? '' : item.subtotalCentavos === null
+        subtotal.textContent = !item || !temCotacao ? '' : item.subtotalCentavos === null
           ? 'Confira a quantidade e o preço.' : `Subtotal: ${moeda.format(item.subtotalCentavos / 100)}`;
         const alteracao = alteracoes.find((linha) => linha.apresentacaoId === id);
         mudanca.hidden = !alteracao || !item;
@@ -409,29 +464,40 @@ export function iniciarRascunhos(
         const controle = controles.get(item.apresentacaoId);
         if (!controle || item.subtotalCentavos === null) return [];
         const linha = document.createElement('li');
-        linha.append(texto('span', controle.nome), texto('strong', moeda.format(item.subtotalCentavos / 100)));
+        linha.append(texto('span', controle.apresentacao.apresentacao), texto('strong', moeda.format(item.subtotalCentavos / 100)));
         return [linha];
       }));
       revisar.hidden = !alteracoes.length;
       total.textContent = !vinculado ? 'Vincule o cliente para conferir os preços e enviar.'
-        : precosPendentes ? avisoSemPrecos
+        : !temCotacao ? avisoSemPrecos
           : resultado.totalCentavos === null ? 'Total ainda indisponível.' : `Total: ${moeda.format(resultado.totalCentavos / 100)}`;
       totalNaBarra.textContent = vinculado && resultado.totalCentavos !== null ? moeda.format(resultado.totalCentavos / 100) : '';
-      enviar.disabled = !vinculado || bloqueado || resultado.totalCentavos === null || itens.length > 100
+      avisoCotacao.textContent = !navigator.onLine ? mensagensCotacao.offline
+        : !token ? 'Entre com a mesma conta para conferir os preços e enviar.' : !vinculado ? ''
+          : mensagensCotacao[validacao];
+      entrar.hidden = Boolean(token) || !navigator.onLine;
+      entrar.disabled = gravacoes > 0 || falhou;
+      consultar.hidden = !token || !vinculado || validacao !== 'indisponivel';
+      enviar.disabled = !vinculado || !token || !navigator.onLine || validacao !== 'validada' || resultado.totalCentavos === null || itens.length > 100
         || gravacoes > 0 || fechando || falhou || (alteracoes.length > 0 && !revisado.checked);
       sair.disabled = gravacoes > 0 || fechando || falhou;
-      return itens;
     }
     conferir();
     gravacao.textContent = 'Rascunho salvo no aparelho.';
+    function dadosDoRascunho(): DadosRascunho {
+      const cliente = clienteId === null ? { id: null, nome: nomeCliente.value.trim() }
+        : { id: clienteId, nome: tituloCliente.textContent ?? catalogo.cliente.nome };
+      return { cliente, itens: itensDoEditor() };
+    }
+
     async function gravar() {
       if (!ativo || fechando) return;
       gravacoes++;
       revisado.checked = false;
       gravacao.textContent = '';
+      conferir();
       try {
-        const cliente = vinculado ? catalogo.cliente : { id: null, nome: nomeCliente.value.trim() };
-        await locais.salvarRascunho(identificador, { cliente, itens: conferir() });
+        await locais.salvarRascunho(identificador, dadosDoRascunho());
         falhou = false;
         if (ativo) gravacao.textContent = 'Rascunho salvo no aparelho.';
         await mostrarFila();
@@ -442,33 +508,81 @@ export function iniciarRascunhos(
     nomeCliente.addEventListener('input', () => void gravar());
     revisado.addEventListener('change', conferir);
     enviar.addEventListener('click', async () => {
-      if (!ativo || enviar.disabled || buscaClientes.ocupada) return;
+      const cotacao = cotacaoEditor;
+      if (!ativo || !navigator.onLine || enviar.disabled || buscaClientes.ocupada || !cotacao) return;
       fechando = produtos.disabled = buscaClientes.ocupada = true;
       conferir();
       try {
-        await locais.prepararEnvio(identificador, precos);
+        const valida = await cotacao.atualizar();
+        if (!valida || !ativo || cotacaoEditor !== cotacao) return;
+        fechando = false;
+        conferir();
+        if (enviar.disabled) return;
+        fechando = true;
+        conferir();
+        const precosConferidos = precos;
+        await locais.salvarRascunho(identificador, dadosDoRascunho());
+        if (!ativo || !navigator.onLine || cotacaoEditor !== cotacao
+          || validacao !== 'validada' || precos !== precosConferidos) return;
+        await locais.prepararEnvio(identificador, precosConferidos);
         if (!ativo) return;
-        if (editandoId === identificador) editandoId = '';
-        area.replaceChildren();
         statusFila.textContent = 'Pedido salvo no aparelho para envio.';
-        telas.aoEnviar();
+        if (cotacaoEditor === cotacao) {
+          ocultarEditor();
+          if (editandoId === identificador) editandoId = '';
+          area.replaceChildren();
+          telas.aoEnviar();
+        }
         await agendarSincronizacao();
       } catch { erroLocal(); }
       finally { fechando = produtos.disabled = buscaClientes.ocupada = false; conferir(); }
     });
-    finalizacao.append(resumoValores, revisar, gravacao, sair);
+    finalizacao.append(avisoCotacao, resumoValores, revisar, gravacao, consultar, entrar, sair);
     const editor = texto('div', '', 'tela-pilha');
     const barraEnvio = texto('div', '', 'barra-envio');
     barraEnvio.append(enviar);
     editor.append(resumoCliente, regra, produtos, finalizacao, barraEnvio);
     mostrarEdicao(editor);
-    if (token && precosPendentes) {
-      const consultar = document.createElement('button');
-      consultar.type = 'button';
-      consultar.className = 'secundario';
-      consultar.textContent = 'Consultar preços';
-      consultar.addEventListener('click', () => void abrirRascunho(identificador));
-      sair.before(consultar);
+    conferirEditor = conferir;
+    if (token && clienteId !== null) {
+      const cotacao = acompanharCotacao({
+        online: () => navigator.onLine,
+        consultar: (sinal) => api.consultarPrecosDoCliente(token, clienteId, sinal),
+        aplicar: aplicarCotacao,
+        estado(atual) { validacao = atual; conferir(); },
+        semSessao,
+      });
+      cotacaoEditor = cotacao;
+      consultar.addEventListener('click', () => void cotacao.atualizar());
+      cotacao.mudouConexao();
+    }
+
+    function aplicarCotacao(atual: CatalogoCliente) {
+      const salvo = guardarCotacao(usuario.id, identificador, atual);
+      const tabela = precosDo(atual);
+      if (temCotacao && compararPrecosDoRascunho(itensDoEditor(), precos, tabela).length) {
+        precosAnteriores = revisado.checked ? precos : (precosAnteriores ?? precos);
+        revisado.checked = false;
+      } else if (!temCotacao) {
+        precosAnteriores = salvo.anterior && precosDo(salvo.anterior);
+      }
+      precos = tabela;
+      temCotacao = true;
+      tituloCliente.textContent = atual.cliente.nome;
+      const apresentacoes = new Map(atual.apresentacoes.map((a) => [a.id, a]));
+      for (const [id, controle] of controles) {
+        const apresentacao = apresentacoes.get(id);
+        if (!apresentacao && !controle.campo.value.trim()) {
+          controle.card.remove();
+          controles.delete(id);
+        } else {
+          controle.atualizar(apresentacao ?? null);
+        }
+      }
+      for (const a of atual.apresentacoes) {
+        if (!controles.has(a.id)) adicionarApresentacao(a, '');
+      }
+      catalogoRestante.hidden = !disponiveis.childElementCount;
     }
   }
 
@@ -541,23 +655,9 @@ export function iniciarRascunhos(
     if (!ativo || buscaClientes.ocupada) return;
     const tentativa = ++navegacao;
     const alvo = editandoId;
-    const conferindo = () => ativo && tentativa === navegacao;
     buscaClientes.ocupada = true;
     try {
-      let catalogo: CatalogoCliente | null = null;
-      if (token && navigator.onLine) {
-        estado.textContent = 'Conferindo o cadastro e os preços…';
-        const r = await api.consultarPrecosDoCliente(token, cliente.id);
-        if (!conferindo()) return;
-        if (r.success) catalogo = r.data;
-        else if (r.error === 'sessao') { semSessao(); return; }
-        else if (r.error !== 'rede') {
-          estado.textContent = 'Não foi possível confirmar este cadastro. Reabra o app com internet para atualizar a lista.';
-          return;
-        }
-      }
-      const cadastro = catalogo?.cliente ?? { id: cliente.id, nome: cliente.nome };
-      await abrirCadastroEncontrado(cadastro, catalogo, alvo, tentativa);
+      await abrirCadastroEncontrado({ id: cliente.id, nome: cliente.nome }, null, alvo, tentativa);
     } catch { erroLocal(); }
     finally { buscaClientes.ocupada = false; }
   }
@@ -713,7 +813,7 @@ export function iniciarRascunhos(
     else await sincronizar();
   }
   async function retomar() {
-    await Promise.all([agendarSincronizacao(), atualizarCatalogo(), atualizarClientes()]);
+    await Promise.all([agendarSincronizacao(), atualizarCatalogo(), atualizarClientes(), cotacaoEditor?.atualizar()]);
   }
   const voltouAoApp = () => { if (document.visibilityState === 'visible') void retomar(); };
   telas.sincronizar.addEventListener('click', () => void retomar(), { signal: encerrar.signal });
@@ -723,9 +823,15 @@ export function iniciarRascunhos(
   return {
     novoPedido,
     abrirRascunho,
+    ocultarEditor,
+    mudouConexao() {
+      if (cotacaoEditor) cotacaoEditor.mudouConexao();
+      else conferirEditor?.();
+    },
     cancelarNavegacao() { ++navegacao; },
     encerrar() {
       ativo = false;
+      ocultarEditor();
       parar();
       document.removeEventListener('visibilitychange', voltouAoApp);
       encerrar.abort();

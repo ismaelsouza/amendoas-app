@@ -5,9 +5,12 @@ const arquivos = ['index.html', 'mobile.css', 'acompanhamento.js', 'manifest.web
 const permitidos = new Set(arquivos.map((arquivo) => new URL(arquivo, raiz).href));
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(nome).then((cache) => cache.addAll(
-    [...permitidos].map((url) => new Request(url, { cache: 'reload', credentials: 'omit', redirect: 'error' })),
-  )));
+  event.waitUntil((async () => {
+    const cache = await caches.open(nome);
+    await cache.addAll([...permitidos].map((url) => new Request(url, { cache: 'reload', credentials: 'omit', redirect: 'error' })));
+    // Ative o cache completo sem recarregar as telas que já estão abertas.
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (event) => {
@@ -23,5 +26,5 @@ self.addEventListener('fetch', (event) => {
   const url = event.request.url === raiz.href && event.request.mode === 'navigate'
     ? new URL('index.html', raiz).href : event.request.url;
   if (!permitidos.has(url)) return;
-  event.respondWith((async () => (await (await caches.open(nome)).match(url)) ?? fetch(event.request))());
+  event.respondWith((async () => (await caches.match(url, { cacheName: nome })) ?? fetch(event.request))());
 });
