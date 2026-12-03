@@ -1,4 +1,5 @@
-export type Unidade = 'pacote' | 'caixa' | 'kg';
+export const unidadesDeVenda = ['pacote', 'caixa', 'kg', 'unidade'] as const;
+export type Unidade = typeof unidadesDeVenda[number];
 
 export type ItemRascunho = {
   apresentacaoId: number;
@@ -96,4 +97,3 @@ export function compararPrecosDoRascunho(
   }
   return alteracoes;
 }
-

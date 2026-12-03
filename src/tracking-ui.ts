@@ -114,6 +114,7 @@ let sessao: SessaoApp | null = null;
 let cursor: number | null = null;
 let listagem = 0;
 let rascunhos: ReturnType<typeof iniciarRascunhos> | undefined;
+let rascunhoParaRetomar: { vendedorId: number; vendaId: string } | undefined;
 let entregas: ReturnType<typeof iniciarEntregas> | undefined;
 let filtroAtual: Filtro = 'todos';
 let navegacaoLocal: { id: string; posicao: number; destinos: Destino[] } | null = null;
@@ -148,6 +149,7 @@ function navegar(destino: Destino) {
 
 function renderizarDestino(destino: Destino, voltarDe?: Destino) {
   if (destino.tela === 'rotas' || destino.tela === 'rota') {
+    rascunhos?.ocultarEditor();
     appCampo.hidden = navegacao.hidden = true;
     appEntregas.hidden = false;
     voltarPedidos.hidden = destino.tela !== 'rota';
@@ -236,6 +238,7 @@ function mostrarConexao() {
 }
 
 function mostrarTela(tela: Tela, focar = true) {
+  if (tela !== 'novo') rascunhos?.ocultarEditor();
   appCampo.hidden = false;
   if (!appEntregas.hidden) entregas?.limpar();
   appEntregas.hidden = true;
@@ -262,6 +265,7 @@ function mostrarTela(tela: Tela, focar = true) {
 function limparSessao() {
   rascunhos?.encerrar();
   rascunhos = undefined;
+  rascunhoParaRetomar = undefined;
   entregas?.limpar();
   entregas = undefined;
   sessao = null;
@@ -302,6 +306,11 @@ function iniciarVendas(usuario: Vendedor, token: string | null) {
       abrirEditor: (vendaId) => navegar({ tela: 'novo', vendaId }),
       sairDoEditor: () => navegar({ tela: 'rascunhos' }),
       aoEnviar: () => { if (appEntregas.hidden) navegar({ tela: 'pedidos', filtro: 'todos' }); },
+      entrarParaRetomar: (vendaId) => {
+        limparSessao();
+        rascunhoParaRetomar = { vendedorId: usuario.id, vendaId };
+        login.focus();
+      },
     }, api, usuario, token, base, () => falha('sessao'), () => void listar());
   } catch {
     erro.textContent = 'Rascunhos indisponíveis neste navegador.';
@@ -522,6 +531,9 @@ form.addEventListener('submit', async (evento) => {
   }
   if (vendas) iniciarVendas(vendedor, r.data.token);
   abrirApp(vendas ? { tela: 'inicio' } : { tela: 'rotas' }, vendas && podeVerEntregas);
+  const retomar = rascunhoParaRetomar;
+  rascunhoParaRetomar = undefined;
+  if (vendas && retomar?.vendedorId === id) void rascunhos?.abrirRascunho(retomar.vendaId);
 });
 abrirOffline.addEventListener('click', () => {
   const perfil = perfilOffline();
@@ -576,6 +588,7 @@ sair.addEventListener('click', sairDaConta);
 sairEntregas.addEventListener('click', sairDaConta);
 function mudouConexao() {
   mostrarConexao();
+  rascunhos?.mudouConexao();
   const atual = navegacaoLocal?.destinos[navegacaoLocal.posicao];
   if (atual?.tela === 'rotas' || atual?.tela === 'rota') entregas?.mostrar(atual.tela === 'rota' ? atual.numero : null, false);
   if (navigator.onLine) void listar();
