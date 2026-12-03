@@ -9,8 +9,10 @@ const pasta = new URL('../dist/acompanhamento-web/', import.meta.url);
 const mime = { html: 'text/html', css: 'text/css', js: 'text/javascript' };
 const atribuidaEm = '2026-12-02T12:00:00.000Z';
 const dados = { numero: 17, pedidoNumero: 23, destino: 'Mercado fictício & filial, Belém', atribuidaEm };
+const enderecoEntrega = { origem: 'alternativo', cep: '66000000', logradouro: 'Rua Fictícia', numero: '7',
+  complemento: 'Docas', bairro: 'Centro', municipio: 'Belém', uf: 'PA', referencia: 'Ao lado da praça' };
 const planejada = { ...dados, estado: 'planejada', remessaNumero: null };
-const despachada = { ...dados, estado: 'despachada', remessaNumero: 29 };
+const despachada = { ...dados, estado: 'despachada', remessaNumero: 29, enderecoEntrega };
 const item = { apresentacaoId: 1, apresentacao: 'Caixa fictícia', unidade: 'caixa' };
 const rota = '/entregador/rotas/17';
 
@@ -105,6 +107,7 @@ test('Entregas usa a própria sessão, preserva o reenvio e consulta o recibo', 
 
   await contexto.setOffline(true);
   await page.getByText(/Entregas precisa de internet/).waitFor();
+  await page.getByRole('heading', { name: dados.destino, exact: true }).waitFor();
   assert.equal(await page.getByRole('link', { name: 'Abrir no mapa' }).count(), 0);
   await botao('Vendas').click();
   await titulo('Olá, Pessoa fictícia');
@@ -112,6 +115,14 @@ test('Entregas usa a própria sessão, preserva o reenvio e consulta o recibo', 
   estado = despachada;
   await botao('Entregas').click();
   await botao('Ver rota nº 17').click();
+  await titulo('Conferir recebimento');
+  await page.getByText('Referência: Ao lado da praça').waitFor();
+  const mapaAlternativo = new URL(await page.getByRole('link', { name: 'Abrir no mapa' }).getAttribute('href'));
+  assert.equal(mapaAlternativo.searchParams.get('destination'), 'Rua Fictícia, 7, Centro, Belém - PA, 66000000');
+  await contexto.setOffline(true);
+  await page.getByText('Referência: Ao lado da praça').waitFor();
+  assert.equal(await botao('Confirmar recebimento').count(), 0);
+  await contexto.setOffline(false);
   await titulo('Conferir recebimento');
   await page.getByLabel('Recebido', { exact: true }).fill('8');
   await page.getByLabel('Recusado', { exact: true }).fill('2');

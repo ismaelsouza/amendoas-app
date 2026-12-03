@@ -12,7 +12,15 @@ const sessaoSchema = v.object({
   usuario: v.object({ ...usuario, perfil: v.picklist(['vendedor', 'entregador']) }),
   areas: v.optional(v.object({ vendas: v.boolean(), entregas: v.boolean(), confirmarRecebimento: v.boolean() })),
 });
-const rota = { numero: id, pedidoNumero: id, destino: txt, atribuidaEm: dataIso };
+const enderecoEntrega = v.object({
+  origem: v.picklist(['supermercado', 'alternativo']),
+  cep: v.pipe(v.string(), v.regex(/^\d{8}$/)), logradouro: txt,
+  numero: v.pipe(v.string(), v.minLength(1), v.maxLength(20)), bairro: txt, municipio: txt,
+  uf: v.pipe(v.string(), v.regex(/^[A-Z]{2}$/)),
+  complemento: v.nullable(txt), referencia: v.nullable(txt),
+});
+const rota = { numero: id, pedidoNumero: id, destino: txt, atribuidaEm: dataIso,
+  enderecoEntrega: v.exactOptional(v.nullable(enderecoEntrega)) };
 const planejada = { ...rota, estado: v.literal('planejada'), remessaNumero: v.null() };
 const despachada = { ...rota, estado: v.literal('despachada'), remessaNumero: id };
 const rotasSchema = v.object({ rotas: v.array(v.variant('estado', [v.object(planejada), v.object(despachada)])) });

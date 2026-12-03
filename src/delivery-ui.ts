@@ -28,6 +28,7 @@ export function iniciarEntregas({ painel, api, token, podeConfirmar, abrirRota, 
   limpar(): void;
 } {
   const tentativas = new Map<number, Tentativa>();
+  const enderecos = new Map<number, Rota>();
   let rotaVisivel: number | null = null;
 
   function mostrar(numero: number | null, focar = true) {
@@ -45,15 +46,30 @@ export function iniciarEntregas({ painel, api, token, podeConfirmar, abrirRota, 
     if (focar) titulo.focus({ preventScroll: true });
     if (!navigator.onLine) {
       atualizar.disabled = true;
-      estado.textContent = 'Entregas precisa de internet para consultar rotas, abrir o mapa e conferir recebimentos.';
+      mostrarEnderecosSalvos();
       return;
     }
     void carregar();
 
     function falha(codigo: Falha) {
       if (codigo === 'sessao') { semSessao(); return; }
+      if (codigo === 'permissao') enderecos.clear();
+      if (numero !== null && codigo === 'nao_encontrado') enderecos.delete(numero);
       const recibo = numero === null ? undefined : tentativas.get(numero)?.recibo;
+      if ((codigo === 'rede' || codigo === 'servidor') && recibo === undefined && enderecos.size) {
+        mostrarEnderecosSalvos();
+        return;
+      }
       estado.textContent = recibo === undefined ? mensagens[codigo] : avisoRecibo(recibo);
+    }
+
+    function mostrarEnderecosSalvos() {
+      const rota = numero === null ? undefined : enderecos.get(numero);
+      const cards = numero === null ? [...enderecos.values()].map(cartaoRota) : rota ? [destinoDaRota(rota, false)] : [];
+      acompanhar.replaceChildren(...cards);
+      estado.textContent = cards.length
+        ? 'Entregas precisa de internet para atualizar rotas, abrir o mapa e conferir recebimentos. Mostrando endereços da última consulta.'
+        : 'Entregas precisa de internet para consultar rotas, abrir o mapa e conferir recebimentos.';
     }
 
     async function carregar() {
@@ -64,6 +80,8 @@ export function iniciarEntregas({ painel, api, token, podeConfirmar, abrirRota, 
         if (!estado.isConnected) return;
         atualizar.disabled = false;
         if (!r.success) { falha(r.error); return; }
+        enderecos.clear();
+        for (const rota of r.data.rotas) enderecos.set(rota.numero, rota);
         estado.textContent = r.data.rotas.length ? '' : 'Nenhuma rota atribuída à sua conta.';
         acompanhar.replaceChildren(...r.data.rotas.map(cartaoRota));
         return;
@@ -76,6 +94,11 @@ export function iniciarEntregas({ painel, api, token, podeConfirmar, abrirRota, 
         falha(r.error);
         return;
       }
+      const { numero: id, pedidoNumero, atribuidaEm, destino, enderecoEntrega, estado: situacao, remessaNumero } = r.data;
+      const registro = { numero: id, pedidoNumero, atribuidaEm, destino,
+        ...(enderecoEntrega !== undefined && { enderecoEntrega }) };
+      enderecos.set(id, situacao === 'planejada' ? { ...registro, estado: situacao, remessaNumero: null }
+        : { ...registro, estado: situacao, remessaNumero });
       estado.textContent = '';
       detalhe(r.data);
     }
@@ -160,7 +183,7 @@ export function iniciarEntregas({ painel, api, token, podeConfirmar, abrirRota, 
     acao.addEventListener('click', () => abrirRota(rota.numero));
     const identificacao = texto('div', '', 'linha-titulo');
     identificacao.append(texto('p', `Pedido nº ${rota.pedidoNumero}`, 'eyebrow'), seloDaRota(rota));
-    cartao.append(identificacao, texto('h2', rota.destino), acao);
+    cartao.append(identificacao, texto('h2', enderecoDaRota(rota)), acao);
     return cartao;
   }
 
@@ -180,16 +203,29 @@ function seloDaRota(rota: Rota): HTMLElement {
     : texto('span', `Remessa nº ${rota.remessaNumero}`, 'selo confirmado');
 }
 
-function destinoDaRota(rota: Rota): HTMLElement {
+function enderecoDaRota({ destino, enderecoEntrega }: Rota): string {
+  if (!enderecoEntrega) return destino;
+  const { logradouro, numero, complemento, bairro, municipio, uf, cep } = enderecoEntrega;
+  return [`${logradouro}, ${numero}`, complemento, bairro, `${municipio}/${uf}`, `${cep.slice(0, 5)}-${cep.slice(5)}`]
+    .filter(Boolean).join(' · ');
+}
+
+function destinoDaRota(rota: Rota, comMapa = true): HTMLElement {
   const cartao = texto('section', '', 'cartao destino-rota tela-pilha');
   const identificacao = texto('div', '', 'linha-titulo');
   identificacao.append(texto('p', `Pedido nº ${rota.pedidoNumero}`, 'eyebrow'), seloDaRota(rota));
+  const endereco = enderecoDaRota(rota);
+  cartao.append(identificacao, texto('h2', endereco));
+  if (rota.enderecoEntrega?.referencia) cartao.append(texto('p', `Referência: ${rota.enderecoEntrega.referencia}`));
+  if (!comMapa) return cartao;
+  const dados = rota.enderecoEntrega;
+  const destino = dados ? `${dados.logradouro}, ${dados.numero}, ${dados.bairro}, ${dados.municipio} - ${dados.uf}, ${dados.cep}` : endereco;
   const mapa = texto('a', '', 'abrir-mapa');
-  mapa.href = 'https://www.google.com/maps/dir/?' + new URLSearchParams({ api: '1', destination: rota.destino });
+  mapa.href = 'https://www.google.com/maps/dir/?' + new URLSearchParams({ api: '1', destination: destino });
   mapa.target = '_blank';
   mapa.rel = 'noopener noreferrer';
   mapa.append(icone('mapa'), 'Abrir no mapa');
-  cartao.append(identificacao, texto('h2', rota.destino), mapa);
+  cartao.append(mapa);
   return cartao;
 }
 
