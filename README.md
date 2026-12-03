@@ -42,6 +42,8 @@ Para testar em Android físico, instale o APK e entre com um vendedor de teste. 
 
 ## PWA para celular
 
+Para uma promoção a HML, registre os tickets aprovados, a revisão da PWA e a revisão do ADM que ficará ativa, mesmo se ele não mudar. Prepare e valide a edição correspondente da Central de Ajuda antes da promoção, inclusive as regras sobre cotação, reconexão e sincronização. Depois de conferir os deploys dos sistemas, publique o artefato aprovado conforme o [procedimento do portal](https://github.com/ismaelsouza/vendedor-app-adm/blob/docs/central-ajuda/deploy/ajuda/README.md). Em promoções parciais, inclua no manual só o recorte aprovado.
+
 [Abrir ou instalar a PWA de homologação](https://homologacao-app.com.br/app-amendoas/).
 
 `npm run build:web` gera a PWA em `dist/acompanhamento-web/`. Ela usa a mesma origem para o app e a base de API `/api-amendoas-adm`. A PWA autentica o vendedor na API real e não grava a senha nem o token. O [fluxo de publicação](https://github.com/ismaelsouza/amendoas-adm/issues/11) está no repositório do ADM.
