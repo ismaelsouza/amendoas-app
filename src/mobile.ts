@@ -1,5 +1,6 @@
 import * as v from 'valibot';
 import type { ArmazenamentoPedidos, PedidoLocal } from './order-sync.js';
+import { unidadesDeVenda } from './sale-draft.js';
 
 type DadosLocais = Pick<Storage, 'getItem' | 'setItem'>;
 const id = v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(4_294_967_295));
@@ -15,7 +16,7 @@ const pedidosSalvos = v.array(v.variant('estado', [
   v.object({
     ...referencia, estado: v.literal('rascunho'),
     cliente: v.object({ id: v.nullable(id), nome: v.string() }),
-    itens: v.array(v.object({ apresentacaoId: id, unidade: v.picklist(['pacote', 'caixa', 'kg']), quantidade: v.string() })),
+    itens: v.array(v.object({ apresentacaoId: id, unidade: v.picklist(unidadesDeVenda), quantidade: v.string() })),
   }),
   v.object({ ...fechada, estado: v.literal('aguardando_confirmacao') }),
   v.object({ ...fechada, estado: v.literal('confirmado'), numero: id }),
